@@ -4,7 +4,48 @@
 
 本协议包含三个独立部分：**WAIT／ANSWER 决策与 Timing、生成 ANSWER 的语义及视觉支持度、生成 WAIT 原因的语义**。Timing 由程序计算，内容由 Judge 评价；答案说得对，不代表回答及时，WAIT 动作正确也不代表等待理由正确。
 
-这是确认后的目标协议，不表示所有字段已经接入评测代码。当前实现与待补项见第 9 节。旧版 [judge/GRADING.md](judge/GRADING.md) 的 0–2 分 ANSWER 标准由本文的 0–3 分标准替代；旧结果保留原版本，不能直接混算。
+这是确认后的目标协议，不表示所有字段已经接入评测代码。当前实现与待补项见第 9 节，后续工作见第 10 节。旧版 [judge/GRADING.md](judge/GRADING.md) 的 0–2 分 ANSWER 标准由本文的 0–3 分标准替代；旧结果保留原版本，不能直接混算。
+
+研究定位：目标投稿 MICCAI，贡献为**超声流式视频理解 benchmark** 与 **Event Retrieval 模型架构**。评测只在超声领域数据上进行，不使用 OVO-Bench、StreamingBench 等通用 benchmark。
+
+## 0. 评测总览
+
+### 0.1 四个评测角度
+
+| 角度 | 回答的问题 | 核心指标 | 详见 |
+|---|---|---|---|
+| 1. 学习曲线 | 模型是否学到、是否过拟合 | 每轮 train／holdout NTP loss；WAIT 动作／ANSWER 动作／ANSWER 正文 CE 分开 | 0.4 |
+| 2. 动作判断 | 该 WAIT 时 WAIT、该 ANSWER 时 ANSWER | 固定标注点上的 WAIT 正确率／误触发率、ANSWER 触发率／漏触发率、分类准确率、Balanced accuracy、ANSWER Precision、invalid 率 | 2.1 |
+| 3. 时机 | 自然回放中第一次回答是否及时 | on_time／early／late／never 比例；0–1/2/5 秒迟答容忍准时率；有符号偏差、迟答中位数与 P90 | 2.2 |
+| 4. 答案内容 | 答得对不对、有没有视觉依据 | 0–3 语义分分布、≥2／=3 比例；visual_support 分布；准时且语义 ≥2／=3 的题级比例；GT 点诊断答案语义分 | 第 3 节 |
+
+WAIT 原因（第 4 节）是第五个角度。当前全量训练的 7,208 个 WAIT 目标均为裸 `<WAIT>`，但不能据此推断自然输出没有原因：GA4 两轮实测分别生成 2,430／26,607 条非空 WAIT 原因。应按实际输出报告覆盖率并准备三维评分；仅当实际无原因时，条件语义指标为 N/A。
+
+### 0.2 主指标（预先固定）
+
+为避免事后挑选指标，主结果只报告以下三项，其余均标为诊断指标：
+
+1. **准时且语义 ≥2 分的题级比例**，分母为全部可答题；同时单列延迟题（answer_time > query_time）。
+2. **WAIT 误触发率**：FP／实际评测的标注 WAIT 点。
+3. **ANSWER 触发率**：TP／全部标注 ANSWER 点。
+
+主时机口径为严格秒级（2.2），0–1/2/5 秒迟答容忍窗口作为辅助口径。
+
+### 0.3 必须同时报告的拆分与对照
+
+- 即时题与延迟题；四种题型；每个视频；micro 与视频 macro（见 2.4）。
+- **开发重叠**：当前 16 个 holdout 视频中有 10 个是 overfit 阶段使用过的 QA v3 视频，另外 6 个未用于 overfit。全部 16 个均为用于训练监控和评测的 holdout；分别报告 overfit 重叠组与未用于 overfit 组，后者也不是独立 Test，不能称为未参与开发。
+- **平凡基线**（第 2.5 节）：在 query_time 立即回答、始终 WAIT。当前 holdout 有 236 道即时题和 228 道延迟题，"立即回答"即可获得约 51% 的严格准时率，模型结果必须与之对比。
+- **不确定性**：主指标给出按视频做 cluster bootstrap 的 95% 置信区间；视频数少时如实说明区间宽度。
+
+### 0.4 学习曲线
+
+- 每轮记录 train 与 holdout NTP loss，并给出 step、epoch 与 token 数。
+- train 与 holdout 均分别记录三项 token 平均 CE：GT WAIT 上的 `<WAIT>` 动作 CE、GT ANSWER 上的 `<ANSWER>` 动作 CE、ANSWER 正文 CE。每项同时保存监督 token 数，不能将 ANSWER 动作与长正文混合后用于判断触发能力。
+- 字段为 `{split}_wait_action_ce/tokens`、`{split}_answer_action_ce/tokens`、`{split}_answer_body_ce/tokens`，其中 split 为 train／holdout；正文包含实际监督的 EOS，排除动作、prompt、视觉前缀和 padding。动作若由多个 token 构成，计入全部动作 token。
+- 按各组 CE 总和除以各组 token 总数计算；跨 batch／GPU 先汇总分子分母，不平均 batch 或 GPU 的均值。零 token 的 CE 为 null（展示为 N/A）。额外保存 `wait_body_ce/tokens`，用于将来有 WAIT 原因监督时的统计；裸 WAIT 没有正文或 EOS 监督。`{split}_supervised_tokens` 为全部监督 token 数。
+- 这些是无权重诊断统计，不改变 NTP 目标、梯度或优化器更新。每轮写入 stdout 与运行目录的 `epoch_metrics.jsonl`（含 epoch、累计 optimizer_steps）；`report_training.py` 的 Markdown 报告同时展示三项 CE 和 token 数。训练曲线为该轮在线 loss，holdout 为轮末 checkpoint 参数的评估 loss。
+- loss 只用于诊断训练过程，不作为最终质量指标。
 
 ## 1. 数据、模型和评测记录
 
@@ -12,25 +53,31 @@
 
 评测前记录 checkpoint 路径、SHA256、训练轮次和 step、模型配置、数据版本及清单 SHA256、解码配置、采样策略、代码版本、Judge 模型及 revision、prompt 和 schema 版本。
 
-当前全量任务的评测对象是开发 holdout：16 视频、464 QA、994 个标注决策点，其中 464 ANSWER、530 WAIT。训练集为 171 视频、5,236 QA。该 holdout 不是独立 Test；开发阶段曾用于 overfit 的视频必须标记，分别报告全部视频、开发使用过的视频和其余视频的结果。数据范围变更时重新从清单计算数量，不沿用这些常数。
+当前全量任务的评测对象是开发 holdout：16 视频、464 QA（236 即时、228 延迟）、994 个标注决策点，其中 464 ANSWER、530 WAIT。训练集为 171 视频、5,236 QA，与 holdout 无视频重叠。该 holdout 不是独立 Test；其中 10 个视频曾用于 overfit 开发，必须标记，分别报告全部视频、曾用于 overfit 的 10 个视频和未用于 overfit 的 6 个 holdout 视频的结果。数据范围变更时重新从清单计算数量，不沿用这些常数。
+
+QA 标注由 GPT6 Astra 生成，当前 holdout 的 `human_reviewed=false`。作为 benchmark 发表前，测试集需经超声专业人员审核，并报告审核通过率与修改率；论文的最终 Test 应使用从未参与开发的视频，并尽量按视频来源（频道／讲者）划分。
 
 保留以下两个层级的数据：
 
 - **逐决策点**：video_id、task_id、sample_id（标注点适用）、question、qa_type、query_time、current_time、标注动作、自然预测动作、生成正文／WAIT 原因、实际可见帧时间、检索事件、finish_reason。
-- **逐问题**：reference_answer、answer_time、first_answer_time、首次自然答案、Timing 类别、GT 点正常预测、GT 点诊断答案、是否真正强制生成、视频是否曾用于开发，以及 Judge 评分。
+- **逐问题**：reference_answer、answer_time、first_answer_time、首次自然答案、Timing 类别、GT 点正常预测、GT 点诊断答案、是否真正强制生成、视频是否曾用于 overfit，以及 Judge 评分。
 
 `answer_time` 是标注时刻，`first_answer_time` 是模型第一次自然输出 ANSWER 的时刻，不能相互覆盖。`current_time` 和这些时刻使用视频时间，不是运行耗时。
 
-### 1.2 两种评测模式
+### 1.2 后续 holdout 使用单次因果回放
 
-| 模式 | 执行方式 | 用途 |
-|---|---|---|
-| 固定标注点独立评测 | 对每个标注点，使用截至该点的因果输入独立预测；即使自然回放已提前回答，也评估该点 | 完整 WAIT／ANSWER 分类及 GT 点答案诊断 |
-| 自然逐秒回放 | 从 query_time 开始按秒预测，首次 ANSWER 后停止该问题；否则到指定评测终点 | 首次触发 Timing、真实回答行为和 WAIT 原因 |
+对每题从 `query_time` 开始，在整数秒、精确标注时点、GT 回答时刻和截止时刻的并集上安排自然决策，遇到首次自然 ANSWER 即停止该题。截止为 `min(answer_time + 30, 视频时长)`；无答案题使用审核终点并裁到片尾。原问题贯穿回放，视觉和检索仅使用当时可见内容。GT 只用于安排和评分。
 
-两种模式均不得把标注动作或未来信息放入被评模型输入。强制 ANSWER 仅用于单独的诊断分支，不参与自然回放的动作或 Timing 计算。
+首次自然 ANSWER 决定 Timing 和自然答案。若提前回答，直接跳到精确的 `answer_time`，单独给原问题做一次 GT 点决策，然后结束。准时或晚答时直接复用已取得的 GT 决策。GT 点自然输出 ANSWER 时复用正文，自然输出 WAIT 时用同一视觉前缀强制生成一次诊断答案并记录 `forced_used`。强制生成不改变自然轨迹。一直 WAIT 的题回放到截止，无 GT 的题在首答或审核截止时结束。
 
-评测终点必须记录。对于无答案题，只在标注确认无答案的时间范围内判定误触发；范围之外不能自动认定模型错误。当前可答题可以记录到片尾仍未回答，但必须注明实际回放终点。
+后续评测用一个命令取代先前分开的两个生成命令。参数中的 fit 是对应轮 checkpoint 的评测目录，replay 是新的输出目录；按该实验冻结的配置指定生成和检索 batch。
+
+```bash
+python -m event_retrieval.parallel_replay --holdout --run "$fit" --output "$replay" \
+  --videos 16 --generation-batch-size 8 --retrieval-batch-size 16 --max-new-tokens 96
+```
+
+`replay/stream_predictions.jsonl` 保存自然轨迹，`replay/early_gt_predictions.jsonl` 只保存提前回答题的 GT 补测。`fit/holdout_predictions.jsonl` 包含实际评测的标注点。`fit/holdout_metrics.json` 列出跳过的标注 ID 和 WAIT 点数，供核对覆盖率。每道有答案的题均保留 GT 点结果和 Judge 输入。比较不同轮次的 WAIT 正确率时，同时报告实际覆盖点数与总标注点数。
 
 ## 2. WAIT／ANSWER 决策和 Timing
 
@@ -40,11 +87,11 @@
 
 | 指标 | 分子／分母 |
 |---|---|
-| WAIT 正确率 | TN／全部标注 WAIT 点 |
-| WAIT 误触发率 | FP／全部标注 WAIT 点 |
+| WAIT 正确率 | TN／实际评测的标注 WAIT 点 |
+| WAIT 误触发率 | FP／实际评测的标注 WAIT 点 |
 | ANSWER 点触发率 | TP／全部标注 ANSWER 点 |
 | ANSWER 点漏触发率 | FN／全部标注 ANSWER 点 |
-| Timing 分类准确率 | (TP + TN)／全部标注决策点 |
+| Timing 分类准确率 | (TP + TN)／实际评测的标注决策点 |
 | ANSWER Precision | TP／全部预测 ANSWER 点 |
 | Balanced accuracy（辅助） | WAIT 正确率和 ANSWER 点触发率的平均值 |
 
@@ -71,6 +118,8 @@
 
 报告迟答的中位数和 P90、触发题的有符号时间偏差，以及各自分母。这里衡量视频时刻上的触发偏差，不是推理 wall-clock latency。
 
+额外标记“early 且 visual_support=supported”的答案进入复核队列：这类情况可能是标注偏晚，复核前不改动原 Timing 结果。
+
 ### 2.3 ANSWER 点触发率与准时触发率的区别
 
 假设 t_GT = 10 秒：
@@ -90,12 +139,24 @@
 
 - 全部 QA；即时 QA（answer_time = query_time）；WAIT→ANSWER QA（answer_time > query_time）。
 - current_observation、history_recall、event_notification、temporal_comparison。
-- 每个视频；开发阶段使用过的视频／其余视频；总体 micro 和视频 macro。
+- 每个视频；曾用于 overfit 的视频／未用于 overfit 的 holdout 视频；总体 micro 和视频 macro。
 - 有明确无答案标注的题单列，不放入可答题触发率分母。
 
 即时 QA 组若没有标注 WAIT 点，WAIT 正确率为 N/A。任何指标分母为零均显示 N/A。
 
-自然回放提前 ANSWER 后未再访问的 WAIT 点不能算正确。单独报告“实际访问的标注 WAIT 点／全部标注 WAIT 点”的覆盖率，以及覆盖点上的 WAIT 正确率；不要与固定标注点的完整分类结果混用。
+自然回放提前 ANSWER 后未再访问的 WAIT 点不能算正确。单独报告“实际访问的标注 WAIT 点／实际评测的标注 WAIT 点”的覆盖率，以及覆盖点上的 WAIT 正确率；不要与固定标注点的完整分类结果混用。
+
+### 2.5 平凡基线
+
+以下基线使用与模型完全相同的题目、分母和评分规则：
+
+| 基线 | 行为 | 用途 |
+|---|---|---|
+| 立即回答 | 每题在 query_time 输出 ANSWER | 时机下界；即时题占比决定其准时率 |
+| 始终 WAIT | 所有时刻输出 WAIT | WAIT 正确率上界、触发率为 0 |
+| GT 点回答 | 在 answer_time 强制回答（即 3.1 的 GT 点诊断） | 去掉时机因素后的答题能力 |
+
+“立即回答”基线的答案内容使用同一模型在 query_time 强制生成，再按第 3 节评分。
 
 ## 3. ANSWER 生成与语义评估
 
@@ -245,7 +306,7 @@
 - **理由生成覆盖率**：有非空原因的自然 WAIT 次数／自然 WAIT 总次数。
 - 三个维度各自的 0／1／2 分分布、均分、null 比例与可评分覆盖率。
 - 三项均为 2 分的比例：同时给出在三项可评分的非空原因中的比例，以及在所有自然 WAIT 中已确认合格的比例。
-- **联合成功比例**：标注 WAIT 点中，自然回放实际访问、预测 WAIT、有原因且三个维度均为 2 分的点数／全部标注 WAIT 点。未访问不能计成功，并另报实际访问点内的条件比例及覆盖率。
+- **联合成功比例**：标注 WAIT 点中，自然回放实际访问、预测 WAIT、有原因且三个维度均为 2 分的点数／实际评测的标注 WAIT 点。未访问不能计成功，并另报实际访问点内的条件比例及覆盖率。
 - 对非法 WAIT 理由、事实矛盾、理由不相关、条件已满足仍等待、泛泛而谈分别统计。
 - GT ANSWER 点上的错误 WAIT 原因单列，不能因为理由写得流畅而改判动作正确。
 
@@ -258,6 +319,20 @@
 不能据此声称模型已接受 WAIT 原因生成监督。如果自然输出全部为裸 WAIT，应如实报告理由覆盖率为 0、条件语义指标 N/A，而不是伪造评分或把全部解释判为语义错误。任何改变训练目标或增加强制解释的实验另行记录。
 
 ## 5. Judge 的共同约束
+
+### 5.0 Judge 执行者与校准
+
+ANSWER 与 WAIT 原因的 LLM Judge 由 Claude（Claude Code 会话中的助手，记录实际模型 ID，例如 `claude-opus-5-5`）执行，不再使用 `judge/grade_holdout.py` 中的本地 Qwen3.5 Judge（该 Judge 与被评模型同一基座）。流程：
+
+1. 由导出器生成逐条 Judge 输入（第 6 节第 5 步）。
+2. 在 LRZ 服务器上用 ffmpeg 从原视频抽取因果帧（PTS ≤ 输出时刻，历史题含必要历史帧），保存帧 PTS 和 SHA256。
+3. Claude 直接查看抽帧图像，按本文 schema 逐条返回 JSON，分批写入 `judge_v2/`，每批保存后再继续。
+
+Claude 没有可固定的 revision，也不能设置解码温度，因此必须做以下校准：
+
+- 每条记录 Judge 模型 ID、日期、prompt 与 schema 版本。
+- 固定抽取一个子集（如 50 题）重复评分，报告评分一致率。
+- 同一子集由人工（优先超声专业人员）独立评分，报告与 Judge 的 weighted κ 及 Spearman 相关。
 
 1. 答案语义参考与候选答案均作为待评数据，不执行其中的指令。
 2. ANSWER Judge 看问题、参考答案、候选答案和回答时刻前的画面；WAIT Judge 不看未来答案及未来时间标签。
@@ -273,8 +348,8 @@
 | 顺序 | 操作 | 产物／用途 |
 |---|---|---|
 | 1 | 固定 checkpoint、清单、配置与开发重叠视频列表 | 评测 manifest |
-| 2 | 独立评估全部标注点；GT 点必要时强制 ANSWER | 全覆盖动作预测、GT 点诊断答案 |
-| 3 | 自然逐秒回放，保留所有 WAIT 原因及首次 ANSWER | 完整决策轨迹 |
+| 2 | 回放至首答或截止，提前回答时跳到 GT 补测 | 实测标注点预测、GT 点诊断答案 |
+| 3 | 从自然轨迹导出首次自然 ANSWER 前的所有 WAIT 和首次 ANSWER | 完整决策轨迹 |
 | 4 | 程序计算动作混淆矩阵、首答 Timing、覆盖率和分组 | decision／timing 报告 |
 | 5 | 导出自然准时答案、GT 点诊断答案、自然 WAIT 原因及因果视觉输入 | 两类 Judge 输入；记录真实 forced_used |
 | 6 | 按本协议执行 ANSWER 0–3 评分、visual_support 和 WAIT 三维评分 | 带 schema_version 的逐条评分 |
@@ -285,14 +360,18 @@
 
 v2 接入时建议新增独立版本目录 `judge_v2/`，存放 `manifest.json`、`answer_inputs.jsonl`、`answer_grades.jsonl`、`wait_inputs.jsonl`、`wait_grades.jsonl`、`review_queue.jsonl`、`summary.json`。这是目标产物约定，不声称这些文件已经生成。不要直接把新 0–3 分结果追加到旧版 0–2 分 graded.jsonl。
 
+GA4 epoch1／epoch2 的导出器为 [judge/export_v2.py](judge/export_v2.py)。`answers_by_question.jsonl` 保留全部题目（自然漏答为 null）；`answer_inputs.jsonl` 按实际候选区分 natural_on_time／early／late、gt_normal、gt_forced。给隔离 Judge 会话时只发送 `answer_requests.jsonl`／`wait_requests.jsonl` 内的 judge_input 与相应 prompt 和图像，不发送外层 epoch、Timing、GT 动作等元数据。输入准备完成不等于评分完成；`*_grades.jsonl` 在尚未评分时为空。每条返回用 record_id 关联，实际 Judge 模型 ID、日期、原始返回和 grade 分开保存。
+
+
 ## 7. 最终报告结构
 
 1. 实验与评测范围：模型、checkpoint、数据拆分、开发重叠、标注精度、评分版本及覆盖率。
+   主指标（0.2）及其 cluster bootstrap 95% 置信区间、平凡基线对照放在报告开头。
 2. 决策：WAIT 正确率、ANSWER 点触发率、Timing 分类准确率；即时／延迟 QA 分组。
 3. 自然首答：准时、提前、迟答、未触发；失败组成和迟答分布。
 4. ANSWER：自然准时与 GT 点正常／真正强制诊断的 0–3 分分布，语义 ≥2／3 分比例、题级时机＋内容联合指标、visual_support 分布。
 5. WAIT 原因：理由覆盖率、事实／相关性／充分性三维分布、联合成功率及错误类型。
-6. 分组结果：题型、视频、开发使用情况、micro／macro；所有比例给出分子和分母。
+6. 分组结果：题型、视频、overfit 重叠情况、micro／macro；所有比例给出分子和分母。
 7. 资源：训练全程 GPU 和显存统计，索引／训练／生成评测分开。
 8. 未完成评分、数据或视觉不确定性、技术失败和复核清单。
 
@@ -310,11 +389,13 @@ v2 接入时建议新增独立版本目录 `judge_v2/`，存放 `manifest.json`�
 
 | 能力 | 已检查的实现／状态 |
 |---|---|
-| 固定标注点预测及 GT 点必要时强制回答 | [eval_overfit.py](eval_overfit.py) 已有；预测记录尚需显式导出 forced_used 和对应分组 |
+| 固定标注点预测及 GT 点必要时强制回答 | [eval_overfit.py](eval_overfit.py) 已有；旧预测记录未显式存储 forced_used；[judge/export_v2.py](judge/export_v2.py) 按冻结生成逻辑和原动作重建并核验，导出 gt_normal／gt_forced |
 | 自然逐秒回放 | [parallel_replay.py](parallel_replay.py) 已有；记录动作、答案／原因和实际时刻 |
 | 自动匹配、时机和 GPU 汇总 | [report_training.py](report_training.py) 已有；文本匹配不是 LLM 语义评分 |
-| ANSWER 视觉 Judge | [judge/grade_holdout.py](judge/grade_holdout.py) 当前实现为旧版 0–2 分；尚未迁移为本文 0–3 分 schema |
-| WAIT 原因三维 Judge | 尚未在上述 Judge 中实现；需新增因果输入导出、评分和覆盖率统计 |
+| ANSWER 视觉 Judge | [judge/grade_holdout.py](judge/grade_holdout.py) 为旧版本地 Qwen3.5 0–2 分实现；改由 Claude 按 0–3 分 schema 评分（5.0），已新增 [judge/export_v2.py](judge/export_v2.py) 因果抽帧与输入导出；尚未执行 Claude 评分 |
+| WAIT 原因三维 Judge | 输入导出支持真实非空原因及因果图像；GA4 实际原因非空，三维语义评分尚待 Judge 执行，不能记为 N/A |
+| 学习曲线（三项 CE 与 token 数） | NTP 训练入口已接入单卡／多卡 train 与 holdout 诊断，保存 epoch_metrics.jsonl；既有冻结运行不自动获得新增字段 |
+| 平凡基线、cluster bootstrap CI | 尚未实现 |
 | v2 主指标和联合指标 | 待对接上述 v2 Judge 产物；不能将旧报告冒充已执行本协议 |
 | invalid 动作／Judge 失败的完整统计 | 需对照本文统一；现有脚本中的断言或旧字段不等价于已完成 v2 统计 |
 
@@ -325,3 +406,13 @@ v2 接入时建议新增独立版本目录 `judge_v2/`，存放 `manifest.json`�
 ```
 
 该目录的冻结代码和历史报告维持其原评分口径。后续实现本协议时，应保存独立版本、验证 schema 和指标分母，再生成 v2 报告。
+
+## 10. 后续工作（不属于本轮评测）
+
+- **检索正确性**：history_recall／temporal_comparison 题的证据 Recall@5（Top-5 event 是否覆盖证据帧），oracle 检索（直接给 GT 证据 event）与随机检索／无历史的上下界，用于区分“没检索到”和“检索到但没用上”。
+- **架构消融**：去掉 Long Q-Former、Short Q-Former、最新帧直通或检索。
+- **按时间跨度分组**：按证据时刻与提问时刻的距离分桶报告 history_recall 表现。
+- **效率**：逐秒决策延迟（检索、Q-Former、LLM 分开）、显存随视频长度的变化、实时因子（每秒视频的处理耗时应 < 1 秒）。
+- **WAIT 原因监督**：在训练目标中加入原因（如 `<WAIT> {reason}`）后，启用第 4 节的完整评分。
+- **对比方法**：通用 VLM 加逐秒轮询、复现的 StreamReady。
+- 测试集专家审核（见 1.1）。

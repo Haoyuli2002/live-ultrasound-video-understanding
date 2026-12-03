@@ -1144,3 +1144,5 @@ User request (2026-12-03): drop retrieval; long Q-Former gets up to 120 frames u
 2026-12-03 · Workspace documentation commit. Preserve accumulated experiment logs, record per-epoch checkpoint retention, move the QA v3 overfit report into progress and add benchmark and annotation rules. Verified relative targets in progress/README.md.
 
 2026-12-03 · Event Retrieval implementation commit for the Qwen3.5 training and evaluation runs recorded above. Includes dynamic index building, history handling, attention and LoRA support, epoch checkpoints, token loss reporting and single-pass holdout replay. Project-environment unit suite ran 42 tests with one skip; no new cluster training run.
+
+2026-12-03 · Baseline and Judge commit. Add offline QA and online Dispider/VideoLLM evaluation tools, Judge v2 export and validation, and document the scoring protocol. The offline, online and Judge unit suites passed all 24 tests.
