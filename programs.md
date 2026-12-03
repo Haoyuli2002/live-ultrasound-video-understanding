@@ -1146,3 +1146,5 @@ User request (2026-12-03): drop retrieval; long Q-Former gets up to 120 frames u
 2026-12-03 · Event Retrieval implementation commit for the Qwen3.5 training and evaluation runs recorded above. Includes dynamic index building, history handling, attention and LoRA support, epoch checkpoints, token loss reporting and single-pass holdout replay. Project-environment unit suite ran 42 tests with one skip; no new cluster training run.
 
 2026-12-03 · Baseline and Judge commit. Add offline QA and online Dispider/VideoLLM evaluation tools, Judge v2 export and validation, and document the scoring protocol. The offline, online and Judge unit suites passed all 24 tests.
+
+2026-12-03 · StreamRAG review commit. Include segmentation, review builders and templates, portable holdout16 artifact (Git LFS) and compact preview. Checked script syntax and verified the full artifact contains 16 embedded video datasets.

@@ -1,0 +1,27 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>超声视频 · 切分预览</title>
+<style>*{box-sizing:border-box}body{margin:0 auto;padding:22px;max-width:1000px;background:#f4f7f5;color:#193438;font:16px/1.5 system-ui,sans-serif}h1{margin:0;font-size:27px}h2{font-size:19px;margin:0 0 8px}p{margin:8px 0;color:#476168}section{padding:16px;margin:12px 0;border:1px solid #c9dad5;border-radius:9px;background:white}button,select{font:inherit;padding:5px 8px;max-width:100%}label{display:block}canvas{display:block;background:#edf3ef;width:100%;height:20px;margin-bottom:8px;cursor:crosshair}.strip{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}figure{margin:0}img{width:100%;aspect-ratio:16/9;object-fit:contain;background:#151918}figcaption{font-size:13px}output{display:block;color:#255a53}small{color:#536665}@media(max-width:540px){body{padding:10px}}</style>
+<h1>超声视频切分预览</h1><p>16 个 holdout 视频 · 1 fps · StreamRAG 窗口 8 帧，阈值倍率 0.7</p>
+<label>视频 <select id="videos"></select></label><section><h2>全部切分边界</h2><div id="tracks"></div><output id="readout"></output></section>
+<section><h2>边界前后画面</h2><label>抽看片段 <select id="examples"></select></label><p id="measure"></p><div class="strip" id="frames"></div></section>
+<script id="data" type="application/json">__PREVIEW__</script><script>
+const items=JSON.parse(document.getElementById('data').textContent), names=['InternViT CLS · StreamRAG','Qwen3.5-9B · StreamRAG','Qwen3.5-9B · 当前索引'], colors=['#14756a','#a26230','#456390'];
+const el=id=>document.getElementById(id), stamp=s=>Math.floor(s/60)+':'+String(Math.floor(s)%60).padStart(2,'0');
+let v,mark=0;
+function tracks(){
+ el('tracks').replaceChildren();
+ v.times.forEach((times,m)=>{
+ const label=document.createElement('label'), c=document.createElement('canvas');label.textContent=names[m]+' · '+(times.length+1)+' 段';el('tracks').append(label,c);
+ const w=c.clientWidth,r=devicePixelRatio||1;c.width=w*r;c.height=20*r;const g=c.getContext('2d');g.scale(r,r);g.fillStyle=colors[m];
+ for(const t of times)g.fillRect(w*t/v.duration,2,1,16);g.fillStyle='#c43623';g.fillRect(mark/v.duration*w,0,2,20);
+ c.onclick=e=>{if(!times.length)return;const t=e.offsetX/w*v.duration;mark=times.reduce((a,b)=>Math.abs(a-t)<=Math.abs(b-t)?a:b);tracks();el('readout').textContent=names[m]+' 的边界 · '+stamp(mark)};
+ });
+}
+function show(i){
+ const s=v.examples[i];mark=s.t;tracks();el('readout').textContent='当前抽看 '+stamp(mark)+' · 点击时间轴可读取其他边界的时间。';
+ el('measure').textContent=names[s.m]+' · 边界 '+stamp(s.t)+' · 确认 '+stamp(s.confirm)+' · 谷深 '+s.depth.toPrecision(3)+' · 阈值 '+s.threshold.toPrecision(3);
+ el('frames').replaceChildren();s.images.forEach((pic,j)=>{const f=document.createElement('figure'),im=document.createElement('img'),cap=document.createElement('figcaption');im.src='data:image/webp;base64,'+pic;im.alt=['前一段末帧','新段首帧','后一秒'][j];cap.textContent=im.alt+' · '+stamp(s.t+j-1);f.append(im,cap);el('frames').append(f)});
+}
+function select(i){v=items[i];el('examples').replaceChildren();v.examples.forEach((x,j)=>el('examples').add(new Option(stamp(x.t)+' · '+names[x.m],j)));show(0)}
+items.forEach((x,i)=>el('videos').add(new Option(x.title===x.id?x.id:x.title+' · '+x.id,i)));
+el('videos').onchange=e=>select(+e.target.value);el('examples').onchange=e=>show(+e.target.value);window.addEventListener('resize',tracks);select(0)
+</script></html>

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>超声视频 · Event 切分回看</title>
+<style>
+:root{--ink:#172f33;--muted:#4d6265;--line:#cddbd9;--green:#116d65;--paper:#f4f7f5;font:15px/1.5 system-ui,sans-serif;color:var(--ink);background:var(--paper)}
+*{box-sizing:border-box}body{margin:0}header,main{max-width:1200px;margin:auto;padding:22px clamp(12px,3vw,36px)}header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line)}h1,h2,h3,p,figure{margin:0}h1{font-size:clamp(21px,3vw,34px)}h2{font-size:21px}h3{font-size:15px}small,.muted,figcaption{color:var(--muted)}main{padding-top:16px}section{background:white;border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}.layout{display:grid;grid-template-columns:minmax(270px,.9fr) minmax(400px,1.2fr);gap:20px}.controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}label{font-weight:600}button,select,input{font:inherit}button,select{border:1px solid #a6b9b5;border-radius:6px;background:white;color:var(--ink);padding:5px 10px}button,select,summary{cursor:pointer}button:hover{border-color:var(--green)}button:disabled{opacity:.4}button:focus-visible,select:focus-visible,input:focus-visible,canvas:focus-visible{outline:3px solid #db8a30}select{max-width:100%}#picker{flex:1;max-width:580px}.screen,#native{width:100%;aspect-ratio:16/9;object-fit:contain;background:#10191a;border-radius:6px;display:block;margin-top:8px}[hidden]{display:none!important}input[type=range]{width:100%;accent-color:var(--green)}summary{color:var(--green)}.track{margin:8px 0}.track label{font-size:14px}.track output{float:right;font-size:13px;color:var(--muted)}canvas{display:block;width:100%;height:23px;cursor:crosshair;background:#f1f5f3;border-radius:3px}.strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.strip img{width:100%;aspect-ratio:16/9;object-fit:contain;background:#111;border-radius:5px}.metric{margin:8px 0;color:var(--muted);font-variant-numeric:tabular-nums}#clock,#id{font-variant-numeric:tabular-nums}details{font-size:14px;margin-top:8px}.foot{margin:.4rem 0}#status{display:block;color:var(--muted)}@media(max-width:760px){.layout{grid-template-columns:1fr}header{display:block}.strip{gap:4px}main{padding-inline:8px}section{padding:12px}figcaption{font-size:12px}}
+</style></head><body>
+<header><h1>超声视频 · Event 切分回看</h1><span class="muted" id="count"></span></header>
+<main><div class="controls"><label for="picker">Holdout 视频</label><select id="picker"></select><span id="id" class="muted"></span></div>
+<section class="layout"><div><h2 id="name"></h2>
+<img id="screen" class="screen" alt="当前秒的超声视频采样帧"><video id="native" controls playsinline hidden></video>
+<div class="controls"><button id="play">播放采样帧</button><output id="clock"></output></div>
+<input id="seek" aria-label="逐秒定位" type="range" min="0" step="1">
+<details><summary>使用本机原视频</summary><label for="files">选择以视频 ID 命名的 MP4（可多选）</label> <input id="files" type="file" multiple accept=".mp4,video/mp4"><button id="mode" hidden></button><span id="status" aria-live="polite"></span></details></div>
+<div><h2>切分时间轴</h2><p class="muted">点击任一时间轴，查看该方法在附近的边界。</p><div id="tracks"></div>
+<details><summary>方法与参数</summary><p class="foot">两种 StreamRAG 实验均以 1 fps 采样，窗口为 8 帧。相邻帧相似度的谷深超过窗口均值加 0.7 倍标准差时切分。InternViT 使用 CLS，Qwen3.5-9B 使用 64 个空间 token 的均值。</p><p class="foot">当前索引比较帧向量与段中心的余弦距离，连续两帧达到漂移阈值时确认。终点为片尾的末段不计入边界列表。</p></details></div></section>
+<section><h2>边界前后</h2><div class="controls"><label for="method">方法</label><select id="method"></select><button id="prev">上一处</button><select id="cut" aria-label="边界时间"></select><button id="next">下一处</button></div><p id="metrics" class="metric"></p><div id="strip" class="strip"></div></section></main>
+__VIDEO_BLOCKS__
+<script>
+const el=id=>document.getElementById(id);
+const catalog=__CATALOG__;
+const methods=['InternViT CLS · StreamRAG','Qwen3.5-9B · StreamRAG','Qwen3.5-9B · 当前索引'];
+const colors=['#13776e','#ad662b','#445e98'];
+const stamp=s=>Math.floor(s/60)+':'+String(Math.floor(s)%60).padStart(2,'0');
+const video=el('native'), local=new Map(), canvases=[];
+let data, method=0, current=0, choice=0, timer=null, objectUrl=null;
+const cuts=()=>data.methods[method].slice(0,-1);
+const imageAt=t=>'data:image/webp;base64,'+data.images[data.order[t]];
+function option(select,text,value){select.add(new Option(text,value))}
+for(const item of catalog)option(el('picker'),item.title===item.id?item.id:item.title+' · '+item.id,item.id);
+el('count').textContent=catalog.length+' 个视频 · 1 fps 离线回放';
+for(const [i,title] of methods.entries()){
+ option(el('method'),title,i);
+ const track=document.createElement('div'),label=document.createElement('label'),total=document.createElement('output'),canvas=document.createElement('canvas');
+ track.className='track';label.textContent=title;canvas.setAttribute('aria-label',title);track.append(label,total,canvas);el('tracks').append(track);
+ canvas.onclick=e=>selectMethod(i,(e.clientX-canvas.getBoundingClientRect().left)/canvas.clientWidth*data.duration);
+ canvases.push({canvas,total});
+}
+function draw(){
+ canvases.forEach(({canvas,total},i)=>{
+  const w=Math.max(1,canvas.clientWidth),h=23,r=window.devicePixelRatio||1;
+  if(canvas.width!==Math.round(w*r)||canvas.height!==Math.round(h*r)){canvas.width=Math.round(w*r);canvas.height=Math.round(h*r)}
+  const g=canvas.getContext('2d');g.setTransform(r,0,0,r,0,0);g.clearRect(0,0,w,h);g.fillStyle=colors[i];
+  for(const seg of data.methods[i].slice(1))g.fillRect(seg.start_s*w/data.duration,3,1,17);
+  g.fillStyle='#cc331c';g.fillRect(current*w/data.duration,0,2,h);total.textContent=data.methods[i].length+' 段';
+ });
+}
+function go(s,sync=true){
+ current=Math.min(data.order.length-1,Math.max(0,Math.floor(s)));el('seek').value=current;
+ el('clock').textContent=stamp(current)+' / '+stamp(data.duration);el('screen').src=imageAt(current);
+ if(sync && objectUrl && video.readyState>=1)video.currentTime=current;
+ draw();
+}
+function stop(){clearInterval(timer);timer=null;el('play').textContent='播放采样帧'}
+function inspect(idx){
+ const list=cuts(),e=list[idx];choice=idx;
+ el('prev').disabled=!e||idx===0;el('next').disabled=!e||idx+1===list.length;el('cut').disabled=!e;
+ el('strip').replaceChildren();stop();video.pause();
+ if(!e){el('metrics').textContent='整段视频没有内部边界。';go(current);return}
+ el('cut').selectedIndex=idx;
+ const t=e.end_s,stats=['边界 '+stamp(t)];
+ if(e.available_at_s!=null)stats.push('确认 '+stamp(e.available_at_s),'延迟 '+(e.available_at_s-t)+' 秒','谷深 '+e.depth.toPrecision(3),'阈值 '+e.threshold.toPrecision(3),'余弦相似度 '+e.similarity.toPrecision(8));
+ el('metrics').textContent=stats.join('  ·  ');
+ for(const [j,label] of [[-1,'前一段末帧'],[0,'新段首帧'],[1,'后一秒']]){
+  const second=Math.min(t+j,data.order.length-1),fig=document.createElement('figure'),img=document.createElement('img'),cap=document.createElement('figcaption');
+  img.src=imageAt(second);img.alt=label;cap.textContent=label+' · '+stamp(second);fig.append(img,cap);el('strip').append(fig);
+ }
+ go(t);
+}
+function selectMethod(i,t){
+ method=i;el('method').value=i;const list=cuts();el('cut').replaceChildren();let nearest=0;
+ list.forEach((e,j)=>{option(el('cut'),stamp(e.end_s)+' · E'+(j+1)+' → E'+(j+2),j);if(Math.abs(e.end_s-t)<Math.abs(list[nearest].end_s-t))nearest=j});
+ inspect(nearest);
+}
+function detach(){video.pause();video.removeAttribute('src');video.load();if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=null;video.hidden=true;el('screen').hidden=false;el('play').hidden=false}
+function mediaMode(useFile){
+ detach();stop();const f=local.get(data.id);el('mode').hidden=!f;
+ if(useFile && f){objectUrl=URL.createObjectURL(f);video.src=objectUrl;video.hidden=false;el('screen').hidden=true;el('play').hidden=true}
+ el('mode').textContent=objectUrl?'切回逐秒帧':'播放本机 MP4';el('status').textContent=f?f.name:'本视频使用内嵌逐秒帧。';
+}
+function selectVideo(id){
+ stop();detach();data=JSON.parse(el('data-'+id).textContent);current=0;
+ el('picker').value=id;el('name').textContent=data.title;el('id').textContent=id;el('seek').max=data.order.length-1;
+ mediaMode(local.has(id));selectMethod(method,id==='ODF8ZLr_52s'?9:0);
+}
+el('play').onclick=()=>{if(timer){stop();return}if(current===data.order.length-1)go(0);
+ el('play').textContent='暂停';timer=setInterval(()=>current<data.order.length-1?go(current+1):stop(),1000)};
+el('seek').oninput=e=>go(Number(e.target.value));el('prev').onclick=()=>inspect(choice-1);el('next').onclick=()=>inspect(choice+1);
+el('cut').onchange=e=>inspect(e.target.selectedIndex);el('method').onchange=e=>selectMethod(Number(e.target.value),current);
+el('picker').onchange=e=>selectVideo(e.target.value);window.addEventListener('resize',draw);
+el('files').onchange=e=>{let n=0;for(const f of e.target.files){const id=f.name.replace(/\.mp4$/i,'');if(catalog.some(v=>v.id===id)){local.set(id,f);n++}}
+ mediaMode(local.has(data.id));if(!n)el('status').textContent='文件名需要和视频 ID 一致，例如 '+data.id+'.mp4。'};
+el('mode').onclick=()=>mediaMode(!objectUrl);
+video.onloadedmetadata=()=>{if(objectUrl)video.currentTime=current};
+video.ontimeupdate=()=>{if(objectUrl&&!video.paused&&Math.floor(video.currentTime)!==current)go(video.currentTime,false)};
+video.onseeked=()=>{if(objectUrl&&!video.hidden&&Math.floor(video.currentTime)!==current)go(video.currentTime,false)};
+video.onerror=()=>{if(objectUrl){mediaMode(false);el('status').textContent='浏览器无法播放所选文件，已切回逐秒帧。'}};
+selectVideo(catalog[0].id);
+</script></body></html>

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>__TITLE__ · 边界回看</title><style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;color:#18393c;background:#f5f7f6;max-width:1100px;margin:auto;padding:24px}a{color:#006764}h1{font-size:clamp(22px,4vw,36px);margin:.4em 0}h2{font-size:19px}header p,figcaption,small{color:#466064}section{background:white;border:1px solid #cbd8d7;border-radius:10px;padding:16px;margin:16px 0}button,select,summary{cursor:pointer}button,select{font:inherit;border:1px solid #9db5b1;background:white;border-radius:5px;padding:5px 10px}button:disabled{opacity:.45}input[type=range]{width:100%;accent-color:#00756d}.two{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px}.screen{background:#111;aspect-ratio:16/10;width:100%;object-fit:contain}figure{margin:0;min-width:0}.strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.strip img{width:100%;aspect-ratio:16/10;object-fit:contain;background:#111}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}canvas{display:block;width:100%;height:26px;background:#e8efed;margin:5px 0 12px;cursor:pointer}label{display:block}.info{min-height:2.6em;color:#3e5857}video{width:100%;max-height:450px}@media(max-width:720px){.two{grid-template-columns:1fr}body{padding:12px}}
+</style></head><body>
+<header><a href="index.html">← 全部 holdout 视频</a><h1>__TITLE__</h1><p id="summary"></p></header>
+<section class="two"><div><img id="screen" class="screen" alt="当前秒采样帧"><div class="row"><button id="play">播放采样帧</button><output id="clock"></output></div><input id="seek" aria-label="逐秒浏览" type="range" min="0" step="1"></div>
+<div><h2>切分时间轴</h2><label>InternViT CLS · StreamRAG<canvas id="ses" aria-label="StreamRAG 切分时间轴"></canvas></label><label>Qwen3.5-9B 帧均值 · StreamRAG<canvas id="qwen" aria-label="Qwen 谷深切分时间轴"></canvas></label><label>Qwen3.5-9B · 当前索引规则<canvas id="old" aria-label="9B 索引时间轴"></canvas></label><p>点击时间轴跳转。竖线标记各段起点，红线标记当前帧。</p>
+<details><summary>回放原始 MP4</summary><p><button id="load">打开项目中的原视频</button></p><label>也可选择本地 MP4 <input id="file" type="file" accept="video/*"></label><video id="video" controls preload="none"></video><small id="status"></small></details></div></section>
+<section><h2>检查边界</h2><div class="row"><select id="model" aria-label="切分特征"><option>InternViT CLS</option><option>Qwen3.5-9B 帧均值</option></select><button id="prev">上一处</button><select aria-label="选择候选边界" id="boundary"></select><button id="next">下一处</button></div><p class="info" id="metrics"></p><div class="strip" id="strip"></div></section>
+<script type="application/json" id="dataset">__DATA__</script>
+<script>
+const data=JSON.parse(document.getElementById("dataset").textContent);
+const el=id=>document.getElementById(id), events=data.events, frames=data.frames;
+let cuts=events.slice(0,-1);
+const stamp=s=>Math.floor(s/60)+":"+String(Math.floor(s)%60).padStart(2,"0");
+const img=s=>"data:image/jpeg;base64,"+frames[s];
+let sec=0, timer, selected=0;
+el("summary").textContent=data.id+" · "+stamp(data.duration_s)+" · 1 fps · InternViT "+events.length+" 段 · Qwen 谷深 "+data.qwen.events.length+" 段 · 当前索引 "+data.baseline_intervals.length+" 段";
+el("seek").max=frames.length-1;
+function draw(id, starts, color){
+ const c=el(id), w=Math.max(1,c.clientWidth), h=26, scale=window.devicePixelRatio||1;
+ c.width=w*scale;c.height=h*scale;const g=c.getContext("2d");g.scale(scale,scale);
+ g.fillStyle=color;for (const t of starts)g.fillRect(t/data.duration_s*w,4,1,18);
+ g.fillStyle="#ae391e";g.fillRect(sec/data.duration_s*w,0,2,h);
+}
+function timeline(){draw("ses",events.map(e=>e.start_s),"#087a70");draw("qwen",data.qwen.events.map(e=>e.start_s),"#875b26");draw("old",data.baseline_intervals.map(e=>e[0]),"#324e78")}
+function go(s,sync=true){
+ sec=Math.max(0,Math.min(frames.length-1,Math.floor(s)));el("seek").value=sec;
+ el("screen").src=img(sec);el("clock").textContent=stamp(sec)+" / "+stamp(data.duration_s);
+ if(sync && el("video").readyState>=1)el("video").currentTime=sec;
+ timeline();
+}
+function stop(){clearInterval(timer);timer=null;el("play").textContent="播放采样帧"}
+el("play").onclick=()=>{if(timer){stop();return}el("video").pause();if(sec===frames.length-1)go(0);
+ el("play").textContent="暂停";timer=setInterval(()=>{if(sec>=frames.length-1){stop();return}go(sec+1)},1000)};
+el("seek").oninput=e=>go(Number(e.target.value));
+for(const id of ["ses","qwen","old"])el(id).onclick=e=>go(e.offsetX/el(id).clientWidth*data.duration_s);
+const video=el("video");video.onplay=stop;video.ontimeupdate=()=>{if(!video.paused)go(video.currentTime,false)};
+video.onloadedmetadata=()=>{video.currentTime=sec;el("status").textContent=""};
+video.onerror=()=>{el("status").textContent="当前路径无法读取原视频，可选择本地 MP4。逐秒帧已内嵌。"};
+el("load").onclick=()=>{video.src="../../cluster_data/videos/train_full295/"+data.id+".mp4";video.load()};
+el("file").onchange=e=>{const f=e.target.files[0];if(f){video.src=URL.createObjectURL(f);video.load()}};
+function options(){
+ el("boundary").replaceChildren();
+ for(const [i,e] of cuts.entries()){
+  const o=document.createElement("option");o.textContent=stamp(e.end_s)+" · E"+(i+1)+" → E"+(i+2);el("boundary").append(o)
+ }
+}
+el("model").onchange=()=>{
+ const previous=sec;cuts=(el("model").selectedIndex?data.qwen.events:events).slice(0,-1);
+ options();
+ let nearest=0;
+ cuts.forEach((e,i)=>{if(Math.abs(e.end_s-previous)<Math.abs(cuts[nearest].end_s-previous))nearest=i});
+ inspect(nearest);
+};
+options();
+function inspect(i){
+ if(!cuts.length){el("prev").disabled=true;el("next").disabled=true;el("strip").replaceChildren();el("metrics").textContent="整段视频没有检测到边界。";return}
+ selected=i;el("boundary").selectedIndex=i;el("prev").disabled=i===0;el("next").disabled=i+1===cuts.length;
+ const e=cuts[i], s=e.end_s;
+ el("metrics").textContent="边界 "+stamp(s)+" · 确认 "+stamp(e.available_at_s)+" · 相似度 "+e.similarity.toFixed(7)+" · 谷深 "+e.depth.toPrecision(3)+" > 阈值 "+e.threshold.toPrecision(3);
+ el("strip").replaceChildren();
+ for(const [delta,title] of [[-1,"前一段末帧"],[0,"新段首帧"],[1,"后一秒"]]){
+  const t=Math.min(frames.length-1,s+delta), fig=document.createElement("figure"),im=document.createElement("img"),cap=document.createElement("figcaption");
+  im.src=img(t);im.alt=title;cap.textContent=title+" · "+stamp(t);fig.append(im,cap);el("strip").append(fig);
+ }
+ stop();go(s);
+}
+el("prev").onclick=()=>inspect(Math.max(0,selected-1));el("next").onclick=()=>inspect(Math.min(cuts.length-1,selected+1));
+el("boundary").onchange=e=>inspect(e.target.selectedIndex);window.addEventListener("resize",timeline);
+go(0);if(cuts.length)inspect(0);else{el("next").disabled=el("prev").disabled=true;inspect(0)}
+</script></body></html>
