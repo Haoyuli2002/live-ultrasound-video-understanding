@@ -1,0 +1,3 @@
+# Install into a run-specific --target directory with --no-deps; preserve tested torch/transformers.
+fla-core==0.6.0
+flash-linear-attention==0.6.0

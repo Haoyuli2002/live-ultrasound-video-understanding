@@ -148,14 +148,14 @@ class AnswerDecoder:
                                answer=body if action == "ANSWER" else None, text=f"<{action}> {body}"))
         return result
 
-    def alignment_loss(self, visual, mask, contexts, targets, *, average_endpoints=False, endpoint_weights=None, loss_sums=None):
+    def alignment_loss(self, visual, mask, contexts, targets, *, average_endpoints=False, endpoint_weights=None, loss_sums=None, ce_sums=None):
         """Token-mean CE on gold assistant responses; gradients reach both visible branches."""
         if visual.ndim != 3 or mask.shape != visual.shape[:2] or not (
                 len(visual) == len(contexts) == len(targets) and len(targets) > 0):
             raise ValueError("Expected aligned batches of visual prefixes, contexts and targets")
         if endpoint_weights is not None and (not average_endpoints or len(endpoint_weights) != len(contexts)):
             raise ValueError("Expected one weight per endpoint for endpoint-averaged loss")
-        inputs, labels = [], []
+        inputs, labels, token_groups = [], [], []
         for features, valid, context, target in zip(visual, mask, contexts, targets):
             prefix = self._prompt(features, valid, context)
             parts = target.split(maxsplit=1)
@@ -172,6 +172,9 @@ class AnswerDecoder:
                 target_ids += self.backbone.tokenizer.encode(" " + body.strip(), add_special_tokens=False)
                 target_ids.append(self.backbone.tokenizer.eos_token_id)
             # A bare WAIT supervises only the action; no invented reason or immediate EOS target.
+            # Classify by GT response and position, never by token identity in the body.
+            action_group, body_group = (0, 3) if tag == "<WAIT>" else (1, 2)
+            token_groups.extend([action_group] * len(action) + [body_group] * (len(target_ids) - len(action)))
             target_ids = torch.tensor(target_ids, dtype=torch.long, device=prefix.device)
             inputs.append(torch.cat([prefix, self.backbone.embed_tokens(target_ids)]))
             labels.append(torch.cat([target_ids.new_full((len(prefix),), -100), target_ids]))
@@ -179,7 +182,7 @@ class AnswerDecoder:
         lengths = torch.tensor([len(row) for row in inputs], device=embeddings.device)
         attention = torch.arange(embeddings.shape[1], device=embeddings.device)[None] < lengths[:, None]
         labels = pad_sequence(labels, batch_first=True, padding_value=-100)
-        if self.token_mean_ntp or self.separate_action_loss or (average_endpoints and len(contexts) > 1):
+        if ce_sums is not None or self.token_mean_ntp or self.separate_action_loss or (average_endpoints and len(contexts) > 1):
             # Only supervised next tokens need vocabulary logits. Keep the original
             # per-endpoint mean so one ANSWER does not outweigh several bare WAITs.
             host = self.backbone.model.model
@@ -190,6 +193,11 @@ class AnswerDecoder:
             valid = labels[:, 1:] != -100
             logits = self.backbone.model.get_output_embeddings()(hidden[:, :-1][valid])
             losses = torch.nn.functional.cross_entropy(logits.float(), labels[:, 1:][valid], reduction="none")
+            if ce_sums is not None:
+                with torch.no_grad():
+                    groups = torch.tensor(token_groups, device=losses.device, dtype=torch.long)
+                    ce_sums[:, 0].scatter_add_(0, groups, losses.detach().to(ce_sums.dtype))
+                    ce_sums[:, 1].scatter_add_(0, groups, torch.ones_like(losses, dtype=ce_sums.dtype))
             if self.token_mean_ntp:
                 if endpoint_weights is not None and any(w != 1 for w in endpoint_weights):
                     raise ValueError("Plain NTP expects equal weight for every supervised token")
@@ -213,6 +221,8 @@ class AnswerDecoder:
                 if loss_sums is not None:
                     loss_sums.add_(torch.stack((action_sum.detach(), body_sum.detach())))
                 return (action_sum + body_sum) / len(contexts)
+            if not average_endpoints:
+                return losses.mean()
             weights = valid.sum(1).float().reciprocal()
             if endpoint_weights is not None:
                 weights = weights * weights.new_tensor(endpoint_weights)

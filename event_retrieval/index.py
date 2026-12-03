@@ -103,6 +103,21 @@ class EventIndex:
 
     def push(self, second, source_pts, patches):
         """Append the latest observed frame at this integer second, shape [patch, width]."""
+        return self.push_many([(second, source_pts, patches)])[0]
+
+    def push_many(self, frames):
+        """Checkpoint frames, event boundaries, and detector state in one transaction."""
+        if self.eof is not None:
+            raise ValueError("Cannot append to a finished stream")
+        try:
+            with self.db:
+                self._begin_update()
+                return [self._append(second, pts, patches) for second, pts, patches in frames]
+        except BaseException:
+            self._restore()
+            raise
+
+    def _append(self, second, source_pts, patches):
         if self.eof is not None or second != self.detector.next_second or not isinstance(second, int):
             raise ValueError("Expected the next integer second of an open stream")
         if not math.isfinite(source_pts) or not 0 <= source_pts <= second:
@@ -115,23 +130,17 @@ class EventIndex:
         pooled = features.float().mean(0).double().numpy()
         start = self.detector.start
         previous_sum = self.detector.total
-        try:
-            with self.db:
-                self._begin_update()
-                change, drift = self.detector.update(pooled)
-                self.db.execute("INSERT OR REPLACE INTO detector VALUES(1,?,?,?,?)",
-                                (self.detector.start, self.detector.next_second, self.detector.total.tobytes(),
-                                 None if self.detector.pending is None else self.detector.pending.tobytes()))
-                if self.shape is None:
-                    self.db.execute("UPDATE stream SET shape=?,dtype=?",
-                                    (json.dumps(list(features.shape)), str(features.dtype).split('.')[-1]))
-                self.db.execute("INSERT INTO frames VALUES(?,?,?,?)",
-                                (second, source_pts, pooled.tobytes(), memoryview(features.view(torch.uint8).numpy())))
-                if change:
-                    self._publish(start, change[0], change[1], previous_sum)
-        except BaseException:
-            self._restore()
-            raise
+        change, drift = self.detector.update(pooled)
+        self.db.execute("INSERT OR REPLACE INTO detector VALUES(1,?,?,?,?)",
+                        (self.detector.start, self.detector.next_second, self.detector.total.tobytes(),
+                         None if self.detector.pending is None else self.detector.pending.tobytes()))
+        if self.shape is None:
+            self.db.execute("UPDATE stream SET shape=?,dtype=?",
+                            (json.dumps(list(features.shape)), str(features.dtype).split('.')[-1]))
+        self.db.execute("INSERT INTO frames VALUES(?,?,?,?)",
+                        (second, source_pts, pooled.tobytes(), memoryview(features.view(torch.uint8).numpy())))
+        if change:
+            self._publish(start, change[0], change[1], previous_sum)
         self.shape, self.dtype = tuple(features.shape), features.dtype
         return change, drift
 

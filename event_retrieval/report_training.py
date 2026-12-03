@@ -100,7 +100,9 @@ def holdout_report(root):
     tasks = rows(root/'data/holdout/tasks.jsonl'); records = rows(root/'replay/judge_inputs.jsonl'); endpoints = rows(root/'fit/holdout_predictions.jsonl')
     assert len(records)==len(tasks) and {r['task']['task_id'] for r in records}=={t['task_id'] for t in tasks}
     expected = {r['sample_id'] for r in rows(root/'data/holdout/samples.jsonl')}
-    assert len(endpoints)==len(expected) and {r['sample_id'] for r in endpoints}==expected
+    observed = {r['sample_id'] for r in endpoints}
+    skipped = set(json.loads((root/'fit/holdout_metrics.json').read_text()).get('skipped_sample_ids', []))
+    assert len(endpoints) == len(observed) and observed.isdisjoint(skipped) and observed | skipped == expected
     assert all(r['action'] in {'ANSWER','WAIT'} for r in endpoints)
     positives=[r for r in endpoints if r['ready']]; negatives=[r for r in endpoints if not r['ready']]
     tp=sum(r['action']=='ANSWER' for r in positives); fp=sum(r['action']=='ANSWER' for r in negatives)
@@ -108,10 +110,10 @@ def holdout_report(root):
     for r in records:
         t=r['task']; groups['type:'+t['qa_type']].append(r);groups['video:'+t['video_id']].append(r)
         groups['timing:'+('unanswerable' if t['answer_time'] is None else 'delayed' if t['answer_time']>t['query_time'] else 'instant')].append(r)
-    result=dict(available=True,scope='16 development holdout videos, not independent Test; annotations and dense causal first-answer replay evaluated separately',
+    result=dict(available=True,scope='16 development holdout videos, not independent Test; annotated endpoints and dense causal first-answer metrics',
         scoring='exact: case/whitespace normalized; text_match: StreamReady normalized/numeric/short-phrase heuristic; neither is a semantic judge',
         semantic_judge_status='not performed; paired forced/first-answer judge inputs retained',
-        endpoints=dict(wait_false_trigger=fraction(fp,len(negatives)),answer_missed=fraction(len(positives)-tp,len(positives)),action_accuracy=fraction(tp+len(negatives)-fp,len(endpoints)),
+        endpoints=dict(annotated_coverage=fraction(len(endpoints),len(expected)),skipped_after_answer=len(skipped),wait_false_trigger=fraction(fp,len(negatives)),answer_missed=fraction(len(positives)-tp,len(positives)),action_accuracy=fraction(tp+len(negatives)-fp,len(endpoints)),
                        answer_precision=fraction(tp,tp+fp),answer_recall=fraction(tp,len(positives)),balanced_accuracy=(tp/len(positives)+(len(negatives)-fp)/len(negatives))/2 if positives and negatives else None),
         dense=group_metrics(records),breakdown={k:group_metrics(v) for k,v in sorted(groups.items())})
     result['video_macro_on_time_and_text_match']=statistics.mean(g['metrics']['on_time_and_text_match']['rate'] for k,g in result['breakdown'].items() if k.startswith('video:') and g['answerable'])
@@ -124,6 +126,23 @@ def render(report):
         for gpu, v in data.get('per_gpu',{}).items():
             if v['mean_gpu_utilization_percent'] is not None:
                 out.append(f"| {phase} / {gpu} | {v['mean_gpu_utilization_percent']:.2f}% | {v['mean_vram_utilization_percent']:.2f}% ({v['mean_vram_used_mib']/1024:.2f} GiB) | {v['peak_vram_utilization_percent']:.2f}% ({v['peak_vram_used_mib']/1024:.2f} GiB) |")
+    epochs = report.get('epochs', [])
+    if epochs:
+        out += ['', '## NTP learning curves', '',
+                'CE is token-weighted; body includes supervised EOS. Missing historical fields are N/A.', '',
+                '| Epoch | Updates | Split | NTP | WAIT action CE / tokens | ANSWER action CE / tokens | ANSWER body CE / tokens | Total tokens |',
+                '|---|---:|---|---:|---:|---:|---:|---:|']
+        def number(value):
+            return 'N/A' if value is None else f'{value:.6f}'
+        for row in epochs:
+            for split in ('train', 'holdout'):
+                if f'{split}_loss' not in row:
+                    continue
+                cells = [f"{number(row.get(f'{split}_{group}_ce'))} / {row.get(f'{split}_{group}_tokens', 'N/A')}"
+                         for group in ('wait_action', 'answer_action', 'answer_body')]
+                out.append(f"| {row['epoch']} | {row.get('optimizer_steps', 'N/A')} | {split} | "
+                           f"{number(row[f'{split}_loss'])} | " + ' | '.join(cells) +
+                           f" | {row.get(f'{split}_supervised_tokens', 'N/A')} |")
     h=report['holdout'];out+=['','## Holdout','']
     if not h['available']:
         out+=['Evaluation not complete. Missing: '+', '.join(h['missing'])]

@@ -21,6 +21,7 @@ from .qformer import EventQFormers
 from .retrieve import QwenRelevance
 from .train import batch_step, batch_loss, decision_loss, joint_optimizer, run_split
 from .progress import TrainingProgress
+from .loss_metrics import summarize_ce
 
 
 def components():
@@ -60,16 +61,23 @@ class JointTrainingTests(unittest.TestCase):
                 progress = TrainingProgress(Path(tmp)/'progress', examples=5, batch_size=2, world_size=1,
                     accumulation=2, epochs=1, holdout=True, emit=lambda *a,**kw:None) if track else None
                 if track:progress.__enter__();progress.start_epoch(1)
+                diagnostic = {} if track else None
                 with patch('event_retrieval.train.EventIndex', return_value=SimpleNamespace(eof=5,close=lambda:None)), \
                      patch('event_retrieval.train.index_source', return_value='fixture'), \
                      patch('event_retrieval.train.prepare_decision', side_effect=lambda index,row,*a,**kw:prepared[row['key']]):
                     value = run_split(rows, Path(tmp), Path(tmp), towers, decoder, opt, seed=9,
-                                      batch_size=2, gradient_accumulation=2, progress=progress)
+                                      batch_size=2, gradient_accumulation=2, progress=progress, metrics=diagnostic)
                     if track:
                         self.assertEqual(progress.step,2)
                         self.assertTrue(all(v['step'].item()==2 for v in opt.state.values()))
                         progress.phase('holdout')
-                        run_split(rows, Path(tmp), Path(tmp), towers, decoder, batch_size=2, progress=progress)
+                        run_split(rows, Path(tmp), Path(tmp), towers, decoder, batch_size=2, progress=progress, metrics=diagnostic)
+                        for split in ("train", "holdout"):
+                            self.assertEqual(diagnostic[f"{split}_supervised_tokens"],10)
+                            self.assertEqual(diagnostic[f"{split}_wait_action_tokens"],3)
+                            self.assertEqual(diagnostic[f"{split}_answer_action_tokens"],2)
+                            self.assertEqual(diagnostic[f"{split}_answer_body_tokens"],5)
+                            self.assertIsNone(diagnostic[f"{split}_wait_body_ce"])
                         self.assertEqual(progress.step,2)
                         self.assertEqual(progress.holdout_processed,5)
                         progress.finish()
@@ -79,6 +87,86 @@ class JointTrainingTests(unittest.TestCase):
             for a,b in zip(expected,actual,strict=True):torch.testing.assert_close(a,b,rtol=0,atol=0)
             records = [json.loads(line) for line in (Path(tmp)/'progress/progress.jsonl').read_text().splitlines()]
             self.assertTrue(any(r['global_step']==2 and r['phase']=='holdout' for r in records))
+
+    def test_holdout_batch_sizes_preserve_token_weighting(self):
+        torch.manual_seed(41)
+        bb, towers, decoder = components()
+        decoder.token_mean_ntp = True
+        ctx = DecisionContext('w10', 0, 4, 0, 4)
+        prepared = [(torch.randn(5, 4, 32), torch.randn(1, 2, 4, 32),
+                     torch.ones(1, 2, dtype=torch.bool), ctx,
+                     '<WAIT>' if i % 3 else '<ANSWER> w11 w12') for i in range(17)]
+        parameters = [p for module in (bb, towers) for p in module.parameters()]
+        before = [p.detach().clone() for p in parameters]
+        with tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / 'video.mp4'; video.touch()
+            rows = [dict(video_id='v', video_path=str(video), current_time=4, key=i) for i in range(17)]
+            results = []
+            with patch('event_retrieval.train.EventIndex', return_value=SimpleNamespace(eof=5, close=lambda:None)), \
+                 patch('event_retrieval.train.index_source', return_value='fixture'), \
+                 patch('event_retrieval.train.prepare_decision', side_effect=lambda index,row,*a,**kw:prepared[row['key']]):
+                for size in (8, 16, 32):
+                    metrics = {}
+                    loss = run_split(rows, Path(tmp), Path(tmp), towers, decoder, batch_size=size, metrics=metrics)
+                    results.append((loss, metrics))
+            for loss, metrics in results[1:]:
+                self.assertAlmostEqual(loss, results[0][0], places=5)
+                for key, value in results[0][1].items():
+                    if value is None or key.endswith('tokens'):
+                        self.assertEqual(metrics[key], value)
+                    else:
+                        self.assertAlmostEqual(metrics[key], value, places=5)
+            self.assertEqual(results[0][1]['holdout_supervised_tokens'], 35)
+            for p, previous in zip(parameters, before):
+                self.assertIsNone(p.grad)
+                torch.testing.assert_close(p, previous, rtol=0, atol=0)
+
+    def test_diagnostic_ce_matches_independent_token_losses(self):
+        torch.manual_seed(7)
+        bb, towers, decoder = components()
+        bb.eval(); towers.eval(); decoder.token_mean_ntp = True
+        ctx = DecisionContext('w10', 0, 4, 0, 4)
+        features = (torch.randn(5, 4, 32), torch.randn(1, 2, 4, 32),
+                    torch.ones(1, 2, dtype=torch.bool), ctx)
+        # Unequal lengths, missing classes, WAIT reasons and an action token in body.
+        for targets in (['<WAIT>', '<ANSWER> w11 w12', '<WAIT> w13', '<ANSWER> <WAIT>'],
+                        ['<WAIT>'], ['<ANSWER> w11']):
+            with self.subTest(targets=targets):
+                rows = [(*features, target) for target in targets]
+                logits = []
+                hook = bb.model.get_output_embeddings().register_forward_hook(lambda m,x,y:logits.append(y))
+                stats = torch.zeros(4, 2, dtype=torch.float64)
+                try:
+                    loss = batch_loss(rows, towers, decoder, ce_sums=stats)
+                finally:
+                    hook.remove()
+                expected = torch.zeros_like(stats)
+                offset = 0
+                for target in targets:
+                    tag, *body = target.split(maxsplit=1)
+                    action = decoder.format.tags[tag[1:-1]]
+                    ids = list(action)
+                    if body:
+                        ids += bb.tokenizer.encode(' ' + body[0], add_special_tokens=False)
+                        ids.append(bb.tokenizer.eos_token_id)
+                    ce = torch.nn.functional.cross_entropy(logits[0][offset:offset+len(ids)].float(),
+                                                           torch.tensor(ids), reduction='none').detach().double()
+                    ag, bg = (0,3) if tag == '<WAIT>' else (1,2)
+                    expected[ag,0] += ce[:len(action)].sum(); expected[ag,1] += len(action)
+                    expected[bg,0] += ce[len(action):].sum(); expected[bg,1] += len(ids)-len(action)
+                    offset += len(ids)
+                torch.testing.assert_close(stats, expected)
+                torch.testing.assert_close(loss.double(), stats[:,0].sum()/stats[:,1].sum())
+                metrics = summarize_ce(stats, 'holdout')
+                if targets == ['<WAIT>']:
+                    self.assertIsNone(metrics['holdout_answer_action_ce'])
+                    self.assertIsNone(metrics['holdout_answer_body_ce'])
+                baseline = batch_loss(rows, towers, decoder)
+                torch.testing.assert_close(loss, baseline, rtol=0, atol=0)
+                params = [towers.short.queries, towers.long.queries]
+                grads = torch.autograd.grad(loss, params)
+                reference = torch.autograd.grad(baseline, params)
+                for a,b in zip(grads,reference):torch.testing.assert_close(a,b,rtol=0,atol=0)
 
     def test_direct_recent_frames_are_chronological_and_disjoint(self):
         bb, towers, decoder = components()

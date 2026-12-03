@@ -9,6 +9,7 @@ from torch.nn.parallel import DistributedDataParallel
 from .index import EventIndex
 from .replay import index_source
 from .retrieve import QwenRelevance
+from .loss_metrics import summarize_ce
 
 
 class CPUAdamW:
@@ -54,8 +55,8 @@ class JointLoss(torch.nn.Module):
         self.decoder = decoder
         self.loss_fn = loss_fn
 
-    def forward(self, examples, counts):
-        return self.loss_fn(examples, self.towers, self.decoder, loss_sums=counts)
+    def forward(self, examples, counts, ce_sums=None):
+        return self.loss_fn(examples, self.towers, self.decoder, loss_sums=counts, ce_sums=ce_sums)
 
 
 def wrap_joint_loss(towers, decoder, loss_fn, device):
@@ -66,11 +67,12 @@ def wrap_joint_loss(towers, decoder, loss_fn, device):
     )
 
 
-def distributed_epoch(rows, model, optimizer, prepare, batch_size, ga, bf16, on_update=None):
+def distributed_epoch(rows, model, optimizer, prepare, batch_size, ga, bf16, on_update=None, metrics=None):
     """Every rank joins every backward, including a partially filled final batch."""
     world, rank = dist.get_world_size(), dist.get_rank()
     device = next(model.parameters()).device
     sums = torch.zeros(2, device=device)
+    ce_sums = torch.zeros(4, 2, device=device, dtype=torch.float64) if metrics is not None else None
     update_tokens = torch.zeros((), device=device)
     global_batch = world * batch_size
     optimizer.zero_grad(set_to_none=True)
@@ -80,12 +82,15 @@ def distributed_epoch(rows, model, optimizer, prepare, batch_size, ga, bf16, on_
         # An empty tail shard participates with a zero-weight copy of a real endpoint.
         examples = prepare(local or group[:1])
         counts = torch.zeros_like(sums)
+        batch_ce = torch.zeros_like(ce_sums) if ce_sums is not None else None
         with torch.autocast(device.type, dtype=torch.bfloat16, enabled=bf16):
-            mean_loss = model(examples, counts)
+            mean_loss = model(examples, counts, batch_ce) if batch_ce is not None else model(examples, counts)
         if not torch.isfinite(mean_loss):
             raise FloatingPointError(f"Nonfinite DDP loss on rank {rank}")
         if not local:
             counts.zero_()
+        if batch_ce is not None and local:
+            ce_sums += batch_ce
         (mean_loss * counts[1]).backward()
         sums += counts
         update_tokens += counts[1]
@@ -103,13 +108,16 @@ def distributed_epoch(rows, model, optimizer, prepare, batch_size, ga, bf16, on_
             if rank == 0 and on_update is not None:
                 on_update(processed=min(start + global_batch, len(rows)))
     dist.all_reduce(sums)
+    if ce_sums is not None:
+        dist.all_reduce(ce_sums)
+        metrics.update(summarize_ce(ce_sums, "train"))
     return (sums[0] / sums[1]).item()
 
 
-def train_epoch(rows, cache, model_path, model, optimizer, prepare_decision, batch_size, ga, bf16, retrieval_batch_size, on_update=None):
+def train_epoch(rows, cache, model_path, model, optimizer, prepare_decision, batch_size, ga, bf16, retrieval_batch_size, on_update=None, metrics=None):
     towers, decoder = model.module.towers, model.module.decoder
     towers.train()
-    scorer = QwenRelevance(decoder.backbone)
+    scorer = QwenRelevance(decoder.backbone, bf16=bf16)
 
     def prepare(local):
         with ExitStack() as stack:
@@ -127,4 +135,4 @@ def train_epoch(rows, cache, model_path, model, optimizer, prepare_decision, bat
                 examples.append(prepare_decision(index, row, towers, scorer, retrieval_batch_size=retrieval_batch_size))
             return examples
 
-    return distributed_epoch(rows, model, optimizer, prepare, batch_size, ga, bf16, on_update=on_update)
+    return distributed_epoch(rows, model, optimizer, prepare, batch_size, ga, bf16, on_update=on_update, metrics=metrics)

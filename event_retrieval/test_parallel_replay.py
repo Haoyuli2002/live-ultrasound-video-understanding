@@ -55,8 +55,11 @@ class ParallelReplayTests(unittest.TestCase):
             decoder.generate_batch.side_effect = predict
             def run():
                 rows = []
+                progress = Mock()
                 replay_group(videos, bb, Towers().eval(), decoder, Mock(), torch.device('cpu'),
-                             False, 10, 64, 8, rows.append)
+                             False, 10, 64, 8, rows.append, progress)
+                self.assertEqual(progress.update.call_count, 2)
+                progress.update.assert_called_with(1)
                 return [(r['task_id'], r['current_time'], r['recent_window_s'][-1]) for r in rows]
             cold = run()
             self.assertEqual(cold, [('0', .5, 0), ('1', 1.5, 1), ('0', 1, 1),

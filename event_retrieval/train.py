@@ -1,6 +1,7 @@
 """Joint training on disjoint Stage3 splits or an explicit QA overfit set."""
 import argparse
 from contextlib import closing
+from functools import partial
 import json
 import math
 import os
@@ -14,15 +15,18 @@ import torch.distributed as dist
 from endtoend.data import digest, load_examples
 from lavis.models.streamready.backbone_qwen3_5 import Qwen35Backbone
 from .answer import AnswerDecoder, DecisionContext
-from .checkpoint import restore, save
+from .checkpoint import restore, save_epoch, retain_epoch
 from . import distributed_train
 from .progress import TrainingProgress
+from .loss_metrics import summarize_ce
+from .attention_backend import inspect_attention_backend
 from .index import EventIndex
 from .overfit_data import load_overfit
 from .qformer import EventQFormers
 from .prebuild import prepare_indexes
 from .replay import index_source
 from .retrieve import QuestionSession, QwenRelevance
+from .uniform_history import uniform_history
 
 
 def load_split(directory, split):
@@ -43,13 +47,17 @@ def joint_optimizer(backbone, towers, lr, llm_lr):
     ], foreach=False)
 
 
-def prepare_decision(index, row, towers, scorer, *, retrieval_batch_size=4):
+def prepare_decision(index, row, towers, scorer, *, retrieval_batch_size=4, history_frames=None):
     now = row['current_time']
     last = min(math.floor(now), index.detector.next_second - 1)
     first = max(0, last + 1 - towers.recent_window)
-    history = QuestionSession(index, row['question'], scorer, towers, retrieval_batch_size=retrieval_batch_size)
-    ranked = history.rank(now if now == index.eof else math.floor(now))
-    events, valid, sources = history.materialize(ranked)
+    if history_frames:
+        # Retrieval-free variant: uniformly sample frames observed before the recent window.
+        events, valid, sources = uniform_history(index, first, history_frames)
+    else:
+        history = QuestionSession(index, row['question'], scorer, towers, retrieval_batch_size=retrieval_batch_size)
+        ranked = history.rank(now if now == index.eof else math.floor(now))
+        events, valid, sources = history.materialize(ranked)
     frames = torch.stack([index.frame(t)[1] for t in range(first, last + 1)])
     ctx = DecisionContext(row['question'], row['query_time'], now, first, last, tuple(sources))
     target = row.get('target')
@@ -58,7 +66,7 @@ def prepare_decision(index, row, towers, scorer, *, retrieval_batch_size=4):
     return frames, events[0], valid[0], ctx, target
 
 
-def batch_loss(examples, towers, decoder, *, endpoint_weights=None, loss_sums=None):
+def batch_loss(examples, towers, decoder, *, endpoint_weights=None, loss_sums=None, ce_sums=None):
     frames, events, valid, contexts, targets = zip(*examples)
     device = towers.visual_projection.weight.device
     b = len(examples)
@@ -77,7 +85,7 @@ def batch_loss(examples, towers, decoder, *, endpoint_weights=None, loss_sums=No
         event_mask[i, :slots.size(0), :slots.size(1)].copy_(mask)
     prefix, mask = towers(recent, history, recent_mask=recent_mask, event_mask=event_mask)
     return decoder.alignment_loss(prefix, mask, contexts, targets, average_endpoints=True,
-                                  endpoint_weights=endpoint_weights, loss_sums=loss_sums)
+                                  endpoint_weights=endpoint_weights, loss_sums=loss_sums, ce_sums=ce_sums)
 
 
 def decision_loss(index, row, towers, decoder, scorer):
@@ -86,11 +94,11 @@ def decision_loss(index, row, towers, decoder, scorer):
 
 
 def batch_step(examples, towers, decoder, optimizer, *, bf16=False, endpoint_weights=None, loss_sums=None,
-               accumulation_start=None, finish_update=True):
+               accumulation_start=None, finish_update=True, ce_sums=None):
     tokens_before = loss_sums[1].clone() if accumulation_start is not None else None
     device_type = towers.visual_projection.weight.device.type
     with torch.set_grad_enabled(optimizer is not None), torch.autocast(device_type, dtype=torch.bfloat16, enabled=bf16):
-        loss = batch_loss(examples, towers, decoder, endpoint_weights=endpoint_weights, loss_sums=loss_sums)
+        loss = batch_loss(examples, towers, decoder, endpoint_weights=endpoint_weights, loss_sums=loss_sums, ce_sums=ce_sums)
     if not torch.isfinite(loss):
         raise FloatingPointError("Nonfinite event QA loss")
     if optimizer is not None:
@@ -126,16 +134,20 @@ def ordered_videos(rows, seed, shuffle):
         yield video, examples
 
 
-def run_split(rows, cache, model_path, towers, decoder, optimizer=None, seed=0, batch_size=1, bf16=False, retrieval_batch_size=4, metrics=None, gradient_accumulation=1, progress=None):
+def run_split(rows, cache, model_path, towers, decoder, optimizer=None, seed=0, batch_size=1, bf16=False, retrieval_batch_size=4, metrics=None, gradient_accumulation=1, progress=None, prepare=None):
+
+    prepare = prepare or prepare_decision
 
     backbone = decoder.backbone
-    scorer = QwenRelevance(backbone)
+    scorer = QwenRelevance(backbone, bf16=bf16)
     towers.train(optimizer is not None)
     loss_sums = (towers.visual_projection.weight.new_zeros(2, dtype=torch.float32)
                  if decoder.token_mean_ntp or (decoder.separate_action_loss and metrics is not None) else None)
     if gradient_accumulation > 1 and (not decoder.token_mean_ntp or optimizer is None):
         raise ValueError("Gradient accumulation requires training with the token-mean NTP objective")
     accumulation_start = loss_sums[1].clone() if gradient_accumulation > 1 else None
+    ce_sums = (torch.zeros(4, 2, device=towers.visual_projection.weight.device, dtype=torch.float64)
+               if metrics is not None and decoder.token_mean_ntp else None)
     processed = 0
     total = 0.
     pending = []
@@ -150,14 +162,14 @@ def run_split(rows, cache, model_path, towers, decoder, optimizer=None, seed=0, 
             for row in examples:
                 if not 0 <= row['current_time'] <= index.eof:
                     raise ValueError('Decision outside the indexed video')
-                pending.append(prepare_decision(index, row, towers, scorer, retrieval_batch_size=retrieval_batch_size))
+                pending.append(prepare(index, row, towers, scorer, retrieval_batch_size=retrieval_batch_size))
                 pending_weights.append(row.get("loss_weight", 1) / mean_weight)
                 processed += 1
                 if len(pending) == batch_size or processed == len(rows):
                     finish_update = processed % (batch_size * gradient_accumulation) == 0 or processed == len(rows)
                     last_loss = batch_step(pending, towers, decoder, optimizer, bf16=bf16,
                                                       endpoint_weights=pending_weights, loss_sums=loss_sums,
-                                                      accumulation_start=accumulation_start, finish_update=finish_update)
+                                                      accumulation_start=accumulation_start, finish_update=finish_update, ce_sums=ce_sums)
                     total += len(pending) * last_loss
                     if progress is not None:
                         if optimizer is not None and finish_update:
@@ -168,6 +180,8 @@ def run_split(rows, cache, model_path, towers, decoder, optimizer=None, seed=0, 
                         accumulation_start.copy_(loss_sums[1])
                     pending.clear()
                     pending_weights.clear()
+    if ce_sums is not None:
+        metrics.update(summarize_ce(ce_sums, "train" if optimizer is not None else "holdout"))
     if decoder.token_mean_ntp:
         total_ce, tokens = loss_sums.tolist()
         return total_ce / tokens
@@ -185,10 +199,13 @@ def main():
     datasets = parser.add_mutually_exclusive_group(required=True)
     datasets.add_argument('--data', type=Path, help='Disjoint Stage3 training and holdout manifests')
     datasets.add_argument('--overfit-qa', type=Path, help='Audited 11-field QA release for memorization')
-    parser.add_argument('--save-every', type=int, default=1, help='Checkpoint every N epochs and at the final epoch')
+    parser.add_argument('--save-every', type=int, choices=[1], default=1, help='Retain every epoch checkpoint (required; only 1 is supported)')
     parser.add_argument('--cpu-adamw', action='store_true', help='Keep FP32 AdamW state and updates on CPU')
+    parser.add_argument('--require-fla', action='store_true', help='Fail if any Qwen linear-attention layer uses the high-memory torch fallback')
     parser.add_argument('--bf16', action='store_true', help='BF16 autocast for the joint loss; keep FP32 optimizer parameters')
     parser.add_argument('--batch-size', type=int, default=1)
+    parser.add_argument('--holdout-batch-size', type=int, default=16,
+                        help='Independent forward-only holdout batch size; does not change training BS or GA')
     parser.add_argument('--gradient-accumulation', type=int, help='Microbatches per token-mean NTP optimizer update')
     parser.add_argument('--retrieval-batch-size', type=int, default=4, help='Maximum candidate events per scorer forward')
     parser.add_argument('--epochs', type=int, default=1)
@@ -198,13 +215,17 @@ def main():
     parser.add_argument('--llm-lr', type=float, default=1e-5)
     parser.add_argument('--raw-recent-frames', type=int, choices=(0, 2, 4),
                         help='Direct frames: 2 selects 28+2, 4 selects 20+4, 0 compresses all 24.')
+    parser.add_argument('--recent-window', type=int, choices=(24, 30),
+                        help='Override the recent window; 30 with --raw-recent-frames 4 selects 26+4')
+    parser.add_argument('--history-frames', type=int,
+                        help='Retrieval-free long history: uniformly sample up to N (<=120) frames before the recent window')
     parser.add_argument('--loss-objective', choices=['endpoint', 'action_body', 'ntp'],
                         help='Fresh QA overfit defaults to action_body. Resume uses the saved objective.')
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--resume', action='store_true', help='Continue after the last completed epoch')
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     args = parser.parse_args()
-    if min(args.epochs, args.batch_size, args.save_every, args.retrieval_batch_size, args.log_every_steps) < 1 or not all(math.isfinite(x) and x > 0 for x in [args.lr, args.llm_lr]):
+    if min(args.epochs, args.batch_size, args.holdout_batch_size, args.save_every, args.retrieval_batch_size, args.log_every_steps) < 1 or not all(math.isfinite(x) and x > 0 for x in [args.lr, args.llm_lr]):
         parser.error("Expected positive epochs and learning rates")
     if not math.isfinite(args.log_every_seconds) or args.log_every_seconds <= 0:
         parser.error("Logging interval must be finite and positive")
@@ -222,6 +243,10 @@ def main():
         if args.raw_recent_frames is not None and args.raw_recent_frames != raw_recent_frames:
             parser.error("Requested recent frame layout differs from the checkpoint")
         objective = previous.get('loss_objective', 'endpoint')
+        for key in ('recent_window', 'history_frames'):
+            if getattr(args, key) is not None and getattr(args, key) != previous.get(key):
+                parser.error(f"Requested {key} differs from the checkpoint")
+            setattr(args, key, previous.get(key))
         if args.loss_objective and args.loss_objective != objective:
             parser.error("Requested loss objective differs from the checkpoint")
     ga = args.gradient_accumulation if args.gradient_accumulation is not None else (previous.get('gradient_accumulation', 1) if args.resume else 1)
@@ -257,10 +282,18 @@ def main():
         config.update(world_size=world, effective_batch_size=args.batch_size * world * ga)
     if ga > 1:
         config["gradient_accumulation"] = ga
+    if args.history_frames is not None and not 1 <= args.history_frames <= 120:
+        parser.error("History frame budget must be in [1, 120]")
     if raw_recent_frames:
         config['raw_recent_frames'] = raw_recent_frames
         if not args.resume or 'architecture_version' in previous:
             config['architecture_version'] = 'v3' if raw_recent_frames == 2 else 'v2'
+    if args.recent_window is not None:
+        config['recent_window'] = args.recent_window
+    if args.history_frames is not None:
+        config['history_frames'] = args.history_frames
+        config['history_mode'] = 'uniform_no_retrieval'
+        config['architecture_version'] = f"uniform{args.history_frames}_{(args.recent_window or 24) - raw_recent_frames}+{raw_recent_frames}"
     if objective != 'endpoint':
         config['loss_objective'] = objective
     if args.overfit_qa:
@@ -273,6 +306,8 @@ def main():
         config['retrieval_batch_size'] = args.retrieval_batch_size
     if args.cpu_adamw:
         config["cpu_adamw"] = True
+    if args.require_fla:
+        config["require_fla"] = True
     if args.bf16:
         config["bf16"] = True
     if args.resume:
@@ -286,8 +321,14 @@ def main():
     cache.mkdir(exist_ok=True)
     torch.manual_seed(args.seed)
     backbone = Qwen35Backbone(args.model).to(args.device).eval()
+    backend = inspect_attention_backend(backbone, require_fla=args.require_fla)
+    if rank == 0:
+        (run / 'attention_backend.json').write_text(json.dumps(backend, indent=2) + '\n')
+        print(json.dumps(dict(event='attention_backend', **backend)), flush=True)
     towers = EventQFormers.from_instructblip(args.qformer, vision_width=backbone.vision_width,
-                                             llm_width=backbone.llm_width, raw_recent_frames=raw_recent_frames).to(args.device)
+                                             llm_width=backbone.llm_width, raw_recent_frames=raw_recent_frames,
+                                             recent_window=args.recent_window).to(args.device)
+    prepare = partial(prepare_decision, history_frames=args.history_frames)
     decoder = AnswerDecoder(backbone, separate_action_loss=objective == "action_body", token_mean_ntp=objective == "ntp")
     optimizer = joint_optimizer(backbone, towers, args.lr, args.llm_lr)
     if args.cpu_adamw:
@@ -295,9 +336,17 @@ def main():
     completed = 0
     if args.resume:
         completed = restore(run / 'latest.pt', towers, backbone, optimizer, config)
+        if rank == 0:
+            retain_epoch(run, completed)
     elif rank == 0:
         backbone.tokenizer.save_pretrained(run / 'tokenizer')
         (run / 'config.json').write_text(json.dumps(config, indent=2) + '\n')
+    if rank == 0 and holdout is not None:
+        # Runtime evaluation batching is not part of model/optimizer compatibility.
+        (run / 'holdout_config.json').write_text(json.dumps({
+            'batch_size': args.holdout_batch_size, 'gradient_accumulation': 1,
+            'backward': False, 'body_ce_includes_eos': True,
+        }, indent=2) + '\n')
     with TrainingProgress(run, examples=len(train), batch_size=args.batch_size, world_size=world,
                           accumulation=ga, epochs=args.epochs, completed_epochs=completed,
                           holdout=holdout is not None, save_every=args.save_every,
@@ -317,24 +366,28 @@ def main():
                 torch.manual_seed(args.seed + epoch * world + rank)
                 ordered = [r for _, group in ordered_videos(train, args.seed + epoch, True) for r in group]
                 metrics["train_loss"] = distributed_train.train_epoch(
-                    ordered, cache, args.model, model, optimizer, prepare_decision, args.batch_size, ga,
-                    args.bf16, args.retrieval_batch_size, on_update=progress.update if rank == 0 else None)
+                    ordered, cache, args.model, model, optimizer, prepare, args.batch_size, ga,
+                    args.bf16, args.retrieval_batch_size, on_update=progress.update if rank == 0 else None, metrics=metrics)
             else:
                 metrics["train_loss"] = run_split(train, cache, args.model, towers, decoder, optimizer, args.seed + epoch, args.batch_size, args.bf16,
-                                       retrieval_batch_size=args.retrieval_batch_size, metrics=metrics, gradient_accumulation=ga, progress=progress)
+                                       retrieval_batch_size=args.retrieval_batch_size, metrics=metrics, gradient_accumulation=ga, progress=progress, prepare=prepare)
             if rank == 0 and holdout is not None:
                 progress.phase('holdout')
                 metrics['holdout_loss'] = run_split(holdout, cache, args.model, towers, decoder,
-                                                    batch_size=args.batch_size, bf16=args.bf16,
-                                                    retrieval_batch_size=args.retrieval_batch_size, metrics=metrics, progress=progress)
+                                                    batch_size=args.holdout_batch_size, bf16=args.bf16,
+                                                    retrieval_batch_size=args.retrieval_batch_size, metrics=metrics, progress=progress, prepare=prepare)
                 metrics['holdout_endpoints'] = len(holdout)
-            if rank == 0 and (epoch % args.save_every == 0 or epoch == args.epochs):
+                metrics['holdout_batch_size'] = args.holdout_batch_size
+                metrics['holdout_batches'] = math.ceil(len(holdout) / args.holdout_batch_size)
+            if rank == 0:
                 progress.phase('checkpoint')
-                save(run / 'latest.pt', towers, backbone, optimizer, epoch, config)
+                save_epoch(run, towers, backbone, optimizer, epoch, config)
             if rank == 0:
                 progress.phase('epoch_complete')
                 metrics['optimizer_steps'] = progress.step
-                print(json.dumps(metrics), flush=True)
+                with (run / "epoch_metrics.jsonl").open("a") as output:
+                    output.write(json.dumps(metrics, allow_nan=False) + "\n")
+                print(json.dumps(metrics, allow_nan=False), flush=True)
             if world > 1:
                 dist.barrier()
         if world > 1:

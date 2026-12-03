@@ -38,6 +38,42 @@ class StreamTests(unittest.TestCase):
         offsets = torch.tensor([[.02, 0.], [-.02, 0.]])
         self.index.push(second, max(0., second - .05), torch.tensor(value) + offsets)
 
+    def test_index_slot_refills_before_long_video_finishes(self):
+        from threading import Event as Signal
+        from unittest.mock import Mock, patch
+        from .prebuild import prepare_indexes
+
+        root = Path(self.tmp.name)
+        cache = root / 'links'
+        cache.mkdir()
+        rows = []
+        for vid in ('a', 'b', 'c'):
+            video = root / vid
+            video.touch()
+            rows.append(dict(video_id=vid, video_path=video))
+        release = Signal()
+
+        def decode(video, start, batch_size):
+            if video.name == 'a':
+                if not release.wait(timeout=5):
+                    raise RuntimeError('the third video never entered the free slot')
+            if video.name == 'c':
+                self.assertTrue((cache / 'b.sqlite').is_file())
+                release.set()
+            yield [(0, 0.)], torch.ones(1, 3, 1, 2, 2)
+            yield 1., None
+
+        model = Mock()
+        model.encode_frames.return_value = torch.ones(1, 1, 2, 2)
+        published = []
+        with patch('event_retrieval.prebuild._decode_chunks', decode):
+            prepare_indexes(rows, cache, root / 'shared', root, model,
+                            parallel_videos=2, on_complete=published.append)
+        self.assertCountEqual(published, ['a', 'b', 'c'])
+        model.encode_frames.reset_mock()
+        prepare_indexes(rows, cache, root / 'shared', root, model, parallel_videos=2)
+        model.encode_frames.assert_not_called()
+
     def test_candidate_resume_and_eof(self):
         for t in range(3):
             self.push(t, [1., 0.])
@@ -72,6 +108,20 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(self.index.observed_until, 5)
         self.push(6, [1., 0.])
         self.assertEqual(self.index.events_at(6), [])
+
+    def test_failed_batch_restores_detector_and_partial_events(self):
+        x = torch.tensor([[1., 0.]])
+        y = torch.tensor([[0., 1.]])
+        self.index.push_many([(i, i, x) for i in range(3)])
+        with self.assertRaises(ValueError):
+            self.index.push_many([(3, 3, y), (4, 4, y), (5, 5.1, y)])
+        self.assertEqual(self.index.observed_until, 2)
+        self.assertEqual(self.index.db.execute("SELECT COUNT(*) FROM events").fetchone()[0], 0)
+        self.index.close()
+        self.open()
+        self.index.push_many([(3, 3, y), (4, 4, y)])
+        event, = self.index.events_at(4)
+        self.assertEqual((event.start, event.end, event.available_at), (0, 3, 4))
 
     def test_unconfirmed_tail_contributes_to_final_center(self):
         import numpy as np

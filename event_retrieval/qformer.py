@@ -44,7 +44,7 @@ class VisualQueryBranch(nn.Module):
 class EventQFormers(nn.Module):
     """Build Qwen-compatible visual prefixes from already observed frame features."""
 
-    def __init__(self, config, vision_width, llm_width, *, raw_recent_frames=0):
+    def __init__(self, config, vision_width, llm_width, *, raw_recent_frames=0, compact_history=True, recent_window=None):
         super().__init__()
         self.short = VisualQueryBranch(config, 32, llm_width)
         self.long = VisualQueryBranch(config, 128, llm_width)
@@ -53,14 +53,20 @@ class EventQFormers(nn.Module):
         self.frame_positions = nn.Parameter(torch.zeros(24, config.encoder_width))
         self.event_positions = nn.Parameter(torch.zeros(5, config.encoder_width))
 
-        self.set_raw_recent_frames(raw_recent_frames)
+        self.compact_history = compact_history
+        self.set_raw_recent_frames(raw_recent_frames, recent_window)
 
-    def set_raw_recent_frames(self, count):
+    def set_raw_recent_frames(self, count, recent_window=None):
         if count not in (0, 2, 4):
             raise ValueError("Expected 0, 2 or 4 direct recent frames")
         if count and self.visual_projection.in_features != self.short.output_projection.out_features:
             raise ValueError("Direct Qwen visual tokens must already have language embedding width")
-        self.recent_window = 30 if count == 2 else 24
+        # Defaults: 28+2 (v3), 20+4 (v2), 24 pooled. An explicit 30-frame window with 4 raw frames gives 26+4.
+        if recent_window is None:
+            recent_window = 30 if count == 2 else 24
+        if recent_window not in (24, 30) or recent_window <= count:
+            raise ValueError("Expected a 24 or 30 frame recent window")
+        self.recent_window = recent_window
         position_count = max(24, self.recent_window - count)
         if self.frame_positions.size(0) != position_count:
             positions = self.frame_positions.new_zeros(position_count, self.frame_positions.size(1))
@@ -70,7 +76,7 @@ class EventQFormers(nn.Module):
         self.raw_recent_frames = count
 
     @classmethod
-    def from_instructblip(cls, checkpoint, *, vision_width=2048, llm_width=2048, noise_seed=0, raw_recent_frames=0):
+    def from_instructblip(cls, checkpoint, *, vision_width=2048, llm_width=2048, noise_seed=0, raw_recent_frames=0, recent_window=None):
         state = torch.load(checkpoint, map_location="cpu", weights_only=True, mmap=True)["model"]
         weights = {k.removeprefix("Qformer.bert."): v for k, v in state.items()
                    if k.startswith("Qformer.bert.")}
@@ -80,7 +86,7 @@ class EventQFormers(nn.Module):
         # Match the checkpoint's BERT-base tower, including its extra vocab entry.
         config = BertConfig(vocab_size=weights["embeddings.word_embeddings.weight"].shape[0],
                             encoder_width=1408, add_cross_attention=True, cross_attention_freq=2)
-        model = cls(config, vision_width, llm_width, raw_recent_frames=raw_recent_frames)
+        model = cls(config, vision_width, llm_width, raw_recent_frames=raw_recent_frames, recent_window=recent_window)
         for branch in (model.short, model.long):
             branch.encoder.load_state_dict(weights, strict=True)
         with torch.no_grad():
@@ -108,14 +114,31 @@ class EventQFormers(nn.Module):
         if events == 0 or length == 0:
             return branch.queries.new_zeros(b, mask.shape[1], branch.output_projection.out_features), mask
 
-        # Clear padded values before projection (including NaNs in padded storage).
-        frames = frames.masked_fill(~frame_mask[..., None, None], 0)
-        memory = self.visual_projection(frames.to(self.visual_projection.weight.dtype))
-        memory = memory + self.frame_positions[:length, None, :].to(memory.dtype)
-        if history:
-            memory = memory + self.event_positions[:events, None, None, :].to(memory.dtype)
-        tokens = memory.flatten(1, 3)
-        token_mask = frame_mask.unsqueeze(-1).expand(b, events, length, patches).reshape(b, -1)
+        if history and self.compact_history:
+            # Remove masked event/frame slots BEFORE projection and cross-attention.
+            # Keep every visible frame and its original event/time coordinate.
+            flat_mask = frame_mask.flatten(1)
+            count = max(1, int(flat_mask.sum(1).max().item()))
+            positions = torch.arange(events * length, device=frames.device).expand(b, -1)
+            selected = positions.masked_fill(~flat_mask, events * length).sort(dim=1).values[:, :count]
+            compact_mask = selected < events * length
+            selected = selected.clamp_max(events * length - 1)
+            compact = frames.flatten(1, 2)[torch.arange(b, device=frames.device)[:, None], selected]
+            compact = compact.masked_fill(~compact_mask[..., None, None], 0)
+            memory = self.visual_projection(compact.to(self.visual_projection.weight.dtype))
+            memory = memory + self.frame_positions[selected % length, None, :].to(memory.dtype)
+            memory = memory + self.event_positions[selected // length, None, :].to(memory.dtype)
+            tokens = memory.flatten(1, 2)
+            token_mask = compact_mask.repeat_interleave(patches, dim=1)
+        else:
+            # Clear padded values before projection (including NaNs in padded storage).
+            frames = frames.masked_fill(~frame_mask[..., None, None], 0)
+            memory = self.visual_projection(frames.to(self.visual_projection.weight.dtype))
+            memory = memory + self.frame_positions[:length, None, :].to(memory.dtype)
+            if history:
+                memory = memory + self.event_positions[:events, None, None, :].to(memory.dtype)
+            tokens = memory.flatten(1, 3)
+            token_mask = frame_mask.unsqueeze(-1).expand(b, events, length, patches).reshape(b, -1)
         # Provide a dummy attention key for an empty row; mask all its outputs downstream.
         safe_mask = token_mask.clone()
         safe_mask[:, 0] |= ~has_frames

@@ -13,16 +13,22 @@ import numpy as np
 from PIL import Image
 import torch
 from torch.nn.utils.rnn import pad_sequence
+from tqdm import tqdm
 
 from .answer import DecisionContext
 from .eval_overfit import load_evaluator
+from .holdout_replay import HoldoutReplay
 from .index import EventIndex
 from .replay import frame_pixels, index_source
 from .retrieve import QuestionSession, QwenRelevance
 
 
 class VideoClock:
-    def __init__(self, tasks, duration):
+    def __init__(self, tasks, duration, holdout=None):
+        self.holdout = holdout
+        if holdout is not None:
+            for task in tasks:
+                holdout.cutoff(task["task_id"], duration)
         self.duration = duration
         self.schedule = [(r['query_time'], r['task_id'], r) for r in tasks]
         heapq.heapify(self.schedule)
@@ -41,20 +47,27 @@ class VideoClock:
         return rows
 
     def after(self, row, now, action):
-        if action == 'WAIT' and now < self.duration:
+        if self.holdout is not None:
+            tick = self.holdout.next_tick(row['task_id'], now, action)
+        elif action == 'WAIT' and now < self.duration:
             tick = min(math.floor(now) + 1, self.duration)
-            heapq.heappush(self.schedule, (tick, row['task_id'], row))
+        else:
+            tick = None
+        if tick is None:
+            return True
+        heapq.heappush(self.schedule, (tick, row['task_id'], row))
+        return False
 
 
 class Video:
-    def __init__(self, tasks, backbone_path, seed_dir, output_dir, stack):
+    def __init__(self, tasks, backbone_path, seed_dir, output_dir, stack, holdout=None):
         from decord import VideoReader, cpu
         first = tasks[0]
         path = Path(first['video_path']).resolve(strict=True)
         self.reader = VideoReader(str(path), ctx=cpu(0), num_threads=1)
         stamps = self.reader.get_frame_timestamp(np.arange(len(self.reader)))
         self.pts = stamps[:, 0].tolist()
-        self.clock = VideoClock(tasks, float(stamps[-1, 1]))
+        self.clock = VideoClock(tasks, float(stamps[-1, 1]), holdout)
         self.vid = first['video_id']
         self.source = index_source(path, backbone_path)
         self.dest = output_dir / (self.vid + '.sqlite')
@@ -104,7 +117,7 @@ def advance(videos, backbone):
 
 @torch.inference_mode()
 def replay_group(videos, backbone, towers, decoder, scorer, device, bf16, batch_size,
-                 retrieval_size, budget, emit):
+                 retrieval_size, budget, emit, progress=None):
     while any(v.clock.schedule for v in videos):
         active = [v for v in videos if v.clock.schedule]
         advance(active, backbone)
@@ -136,21 +149,29 @@ def replay_group(videos, backbone, towers, decoder, scorer, device, bf16, batch_
             batch = pending[start:start + batch_size]
             with torch.autocast(device.type, torch.bfloat16, enabled=bf16):
                 preds = decoder.generate_batch([item for _, _, _, item in batch], budget)
+                force = [i for i, (v, row, now, _) in enumerate(batch)
+                         if preds[i]['action'] == 'WAIT' and v.clock.holdout is not None
+                         and v.clock.holdout.at_gt(row['task_id'], now)]
+                if force:
+                    forced = decoder.generate_batch([batch[i][3] for i in force], budget, force_answer=True)
+                    for i, answer in zip(force, forced, strict=True):
+                        preds[i] = dict(preds[i], forced_used=True, forced_answer=answer['answer'])
             for (v, row, now, (_, _, ctx)), pred in zip(batch, preds, strict=True):
                 emit(dict(video_id=v.vid, task_id=row['task_id'], question=row['question'],
                           query_time=row['query_time'], current_time=now, **pred,
                           recent_window_s=[ctx.recent_start, ctx.recent_end], retrieved_events=list(ctx.events)))
-                v.clock.after(row, now, pred['action'])
-                if pred['action'] == 'ANSWER' or now == v.clock.duration:
+                if v.clock.after(row, now, pred['action']):
                     del v.sessions[row['task_id']]
+                    if progress is not None:
+                        progress.update(1)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', required=True, type=Path, help='Joint overfit checkpoint directory')
     parser.add_argument('--output', required=True, type=Path, help='New scratch output directory')
-    parser.add_argument('--videos', type=int, default=10, help='Number of concurrent video streams')
-    parser.add_argument('--generation-batch-size', type=int, default=10)
+    parser.add_argument('--videos', type=int, default=16, help='Number of concurrent video streams')
+    parser.add_argument('--generation-batch-size', type=int, default=16)
     parser.add_argument('--retrieval-batch-size', type=int, default=64)
     parser.add_argument('--max-new-tokens', type=int, default=96)
     parser.add_argument('--device', default='cuda')
@@ -160,12 +181,15 @@ def main():
         parser.error('Batch sizes and token budget must be positive')
     run = args.run.resolve(strict=True)
     out = args.output.resolve()
+    if args.holdout and any((run / name).exists() for name in ('holdout_predictions.jsonl', 'holdout_metrics.json')):
+        parser.error("Use a fresh per-epoch evaluation directory to preserve previously published holdout results")
     out.mkdir(parents=True, exist_ok=False)
     cache = out / 'index'
     cache.mkdir()
     device = torch.device(args.device)
     cfg, examples, path, bb, towers, decoder, epoch = load_evaluator(run, device, holdout=args.holdout)
-    scorer = QwenRelevance(bb)
+    scorer = QwenRelevance(bb, bf16=args.holdout and cfg.get("bf16", False))
+    holdout = HoldoutReplay(Path(cfg["data"]) / "holdout", examples) if args.holdout else None
     by_video = defaultdict(list)
     seen = set()
     for row in examples:
@@ -174,17 +198,33 @@ def main():
             seen.add(row['task_id'])
     groups = list(by_video.values())
     stats = dict(epoch=epoch, questions=len(seen), videos=len(groups), decisions=0, answered=0)
-    with (out / 'stream_predictions.jsonl').open('x', buffering=1) as stream:
+    split = "holdout" if args.holdout else "overfit"
+    with ExitStack() as outputs, (out / 'stream_predictions.jsonl').open('x', buffering=1) as stream, tqdm(
+        total=len(seen), desc=f"{split} epoch {epoch} replay",
+        unit="QA", mininterval=5, miniters=1,
+    ) as progress:
+        if holdout is not None:
+            endpoints = outputs.enter_context((out / 'holdout_predictions.tmp').open('x', buffering=1))
+            followup = outputs.enter_context((out / 'early_gt_predictions.jsonl').open('x', buffering=1))
+            stats.update(evaluated_decisions=0, early_gt_decisions=0)
         def emit(record):
+            if holdout is not None:
+                stats['evaluated_decisions'] += 1
+                if not holdout.observe(record, endpoints):
+                    print(json.dumps(record), file=followup)
+                    stats['early_gt_decisions'] += 1
+                    return
             stream.write(json.dumps(record) + '\n')
             stats['decisions'] += 1
             stats['answered'] += int(record['action'] == 'ANSWER')
         for i in range(0, len(groups), args.videos):
             with ExitStack() as stack:
-                videos = [Video(tasks, path, run / 'index', cache, stack)
+                videos = [Video(tasks, path, run / 'index', cache, stack, holdout)
                           for tasks in groups[i:i + args.videos]]
                 replay_group(videos, bb, towers, decoder, scorer, device, cfg.get('bf16', False),
-                             args.generation_batch_size, args.retrieval_batch_size, args.max_new_tokens, emit)
+                             args.generation_batch_size, args.retrieval_batch_size, args.max_new_tokens, emit, progress)
+    if holdout is not None:
+        holdout.finish(run, out, epoch)
     (out / 'summary.json').write_text(json.dumps(stats, indent=2) + '\n')
 
 

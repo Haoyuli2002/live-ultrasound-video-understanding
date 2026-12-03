@@ -98,7 +98,7 @@ python -m event_retrieval.train --model "$QWEN_MODEL" --qformer "$INSTRUCTBLIP_C
   --data "$DATA" --run "$RUN" --epochs 1 --lr 1e-4 --llm-lr 1e-5
 ```
 
-单设备训练，`--batch-size N` 控制每步一起前向和反传的决策样本数，默认 1。`--bf16` 对两支 Q-Former 和语言模型的训练前向启用 BF16 autocast；可训练参数与 AdamW 状态保留 FP32。不同长度的视觉输入按本批次补齐并传入 mask。每个决策点先对自己的监督 token 取平均，再对样本取平均；末批按实际样本数计算。程序按视频和样本洗牌，按需从源视频建立因果索引，使用当前 Qwen 给历史候选打分，并用当前 Q-Former 权重计算前缀。直接可回答题和延迟回答题使用各决策点的 GT。现有全量清单中 WAIT 的 GT 只有动作。每轮在独立 holdout 上报告样本平均 loss，同时保存两个 Q-Former、Qwen 语言参数、动作 ID、优化器与随机状态到 `latest.pt`。词表写入 `tokenizer/`。用原命令加 `--resume --epochs N` 从已完成的一轮继续至第 N 轮。清单哈希和初始化路径随检查点校验。
+单设备训练，`--batch-size N` 控制每步一起前向和反传的决策样本数，默认 1。`--bf16` 对两支 Q-Former 和语言模型的训练前向启用 BF16 autocast；可训练参数与 AdamW 状态保留 FP32。不同长度的视觉输入按本批次补齐并传入 mask。每个决策点先对自己的监督 token 取平均，再对样本取平均；末批按实际样本数计算。程序按视频和样本洗牌，按需从源视频建立因果索引，使用当前 Qwen 给历史候选打分，并用当前 Q-Former 权重计算前缀。直接可回答题和延迟回答题使用各决策点的 GT。现有全量清单中 WAIT 的 GT 只有动作。每轮在独立 holdout 上报告样本平均 loss，同时将两个 Q-Former、Qwen 语言参数、动作 ID、优化器与随机状态保存为独立的 `epoch_0001.pt`、`epoch_0002.pt` 等文件；`latest.pt` 为原子更新的相对软链接，不重复占用权重空间。每个 epoch 均保留，`--save-every` 仅接受 1，不自动清理旧轮次。恢复旧版仅有普通 `latest.pt` 的运行时，先用硬链接保留该已完成轮次，再继续训练。词表写入 `tokenizer/`。用原命令加 `--resume --epochs N` 从已完成的一轮继续至第 N 轮。清单哈希和初始化路径随检查点校验。
 
 ### 哪些计算可以跨问题共享
 
@@ -127,12 +127,14 @@ python -m event_retrieval.train --model "$QWEN_MODEL" --qformer "$INSTRUCTBLIP_C
 
 用 `python -m event_retrieval.parallel_replay --run <fit目录> --output <新的scratch目录>` 同时回放最多 10 个视频。每个视频按自己的时间前进，每秒补入一帧；已索引的帧直接从对应视频的 SQLite 读取。历史索引只读，超过已索引范围时在输出目录创建副本并继续写入。问题在标注的 query_time 激活，WAIT 后在下一个整秒再问，直到首次 ANSWER 或视频结尾（包含不足一秒的尾段）。同一视频、同一时刻的问题共享短期表示；每个待答问题独立缓存检索分数和长期表示。
 
-`--videos 10 --generation-batch-size 10 --retrieval-batch-size 64` 分别设置并行视频数、单次生成的问题数和每个问题的一批候选数。视频在不同的本地时间到达推理点也可以拼批。每次决策立即写入 `stream_predictions.jsonl`，`summary.json` 在所有问题回放结束后生成。逐秒回放不会使用标注的 answer_time 停止推理。固定标注点的强制答案对照评测仍由 `event_retrieval.eval_overfit` 提供。
+`--videos 16 --generation-batch-size 16 --retrieval-batch-size 64` 分别设置并行视频数、单次生成的问题数和每个问题的一批候选数。视频在不同的本地时间到达推理点也可以拼批。每次决策立即写入 `stream_predictions.jsonl`，`summary.json` 在所有问题回放结束后生成。以上为 overfit 回放。
+
+后续全量 holdout 在同一入口加 `--holdout`，仅运行一次生成命令。回放在首次自然 ANSWER 时停止。提前作答只补测精确 GT 秒，持续 WAIT 最多到 GT 后 30 秒或片尾。输出实测标注点、首答、GT 诊断答案、跳过的标注 ID 和 Judge 输入。详见[单次回放命令与输出](EVALUATION_PROTOCOL_zh.md#12-后续-holdout-使用单次因果回放)。
 
 
 整条样本加权版（作业 5959690）训练时，每道延迟题在首次可答时刻的整条样本（动作、答案正文及 EOS）权重等于该题实际纳入训练的 WAIT 决策点数 K。即时 ANSWER 和所有 WAIT 的权重为 1。先对每条样本的有效目标 token 取平均 CE，再按样本权重加权。归一化使用整个训练集的平均权重，避免一个 batch 中的其他问题或单样本尾批改变 K 的相对系数。训练配置记录 `answer_weighting=wait_count`；续训按原 checkpoint 的配置处理。
 
-新建 `--overfit-qa` 默认使用 `action_body`：按上述归一化权重只加权首个决策 token 的 CE，正文及 EOS 按时点独立取平均；裸 WAIT 的正文项为零。最新作业为 5961170。参见[模型、QA v3 与三版 overfit 汇总](../docs/EVENT_RETRIEVAL_QA_V3_OVERFIT_zh.md)。
+新建 `--overfit-qa` 默认使用 `action_body`：按上述归一化权重只加权首个决策 token 的 CE，正文及 EOS 按时点独立取平均；裸 WAIT 的正文项为零。最新作业为 5961170。参见[模型、QA v3 与三版 overfit 汇总](../progress/EVENT_RETRIEVAL_QA_V3_OVERFIT_zh.md)。
 
 
 ## 评测协议
@@ -164,3 +166,17 @@ cat /path/to/scratch/run/fit/progress.json
 ```
 
 此功能只影响包含新代码的后续运行。已提交作业使用各自的冻结代码，不会因修改工作区自动获得逐步日志；无需为此重启现有训练。
+
+### Holdout loss batch size
+
+后续训练入口默认 `--holdout-batch-size 16`，可显式设为 8 或 32；与训练 `--batch-size`、`--gradient-accumulation` 独立。holdout 只做 teacher-forced 前向，不反传、不累积梯度；按全体监督 token 汇总 CE，三项 CE 同样各自按 token 加权。参数写入运行目录 `holdout_config.json`，每轮指标记录 `holdout_batch_size` 和 `holdout_batches`。该运行时设置不参与模型/优化器 checkpoint 兼容性校验。
+
+同一训练进程仍保留优化器状态，BS32 的完整模型显存与吞吐尚需 GPU 实测。已启动的冻结作业不自动改变 batch size；这也不是自然回放的并行视频数或自回归生成 batch。
+
+### Qwen3.5 full-parameter memory controls
+
+`--bf16` keeps FP32 trainable parameters/gradients/AdamW moments and applies BF16 autocast to both loss computation and training/holdout relevance scoring. The optional `--require-fla` refuses to start if any Qwen linear-attention layer uses the PyTorch delta-rule fallback; `fit/attention_backend.json` records actual bound kernels and dependency versions. FLA and causal-convolution kernels are independent; native PyTorch convolution is supported. Install the pinned `requirements-fla.txt` into a run-specific `--target` directory with `--no-deps` and prepend it to that run's PYTHONPATH. Do not change the shared environment or running frozen jobs. Triton/CUDA caches belong on scratch.
+
+Long Q-Former now concatenates every valid frame in event order before projection/cross-attention, retaining each frame's original event and temporal position. It removes per-event padding, never repeats frames to reach 24; dense batching still masks alignment padding to the longest valid history in that batch. Empty histories remain zero/masked. Full-size capacity validation must include multiple optimizer updates and gradient accumulation: AdamW allocates persistent state after the first update. Record physical BS, GA, actual optimizer updates and measured kernels. A GA1 result does not validate a GA>1 run.
+
+The November 28 4B trial uses original train171/holdout16 without WAIT-reason text supervision, fresh original model initialization, and separate per-epoch scratch checkpoints. BS4/GA8 failed saturated and real-data tests even with FLA and expandable allocator segments. BS3/GA10 and BS2/GA16 are candidates gated on successful saturated and real-data GPU preflights; do not infer success from submission or the earlier BS3/GA11 saturated-only result.

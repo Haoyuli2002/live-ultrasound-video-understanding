@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import torch
+from tqdm import tqdm
 
 from endtoend.data import digest
 from .train import (AnswerDecoder, EventIndex, EventQFormers, Qwen35Backbone, QwenRelevance,
@@ -57,8 +58,12 @@ def load_evaluator(run, device, *, holdout=False):
     towers = EventQFormers.from_instructblip(Path(cfg["qformer"]), vision_width=bb.vision_width,
                                              llm_width=bb.llm_width).to(device).eval()
     decoder = AnswerDecoder(bb)
-    bb.model.model.language_model.float()
-    bb.model.get_output_embeddings().float()
+    if "language_adaptation" in cfg:
+        from .evaluation_lora import attach
+        attach(bb, decoder, cfg["language_adaptation"])
+    else:
+        bb.model.model.language_model.float()
+        bb.model.get_output_embeddings().float()
     epoch = restore(run / "latest.pt", towers, bb, config=cfg)
     return cfg, examples, path, bb, towers, decoder, epoch
 
@@ -70,7 +75,10 @@ def evaluate(run, device, budget, *, holdout=False):
     scorer = QwenRelevance(bb)
     results = []
     tmp = run / f"{split}_predictions.tmp"
-    with tmp.open("w") as stream:
+    with tmp.open("w", buffering=1) as stream, tqdm(
+        total=len(examples), desc=f"{split} epoch {epoch} endpoints",
+        unit="endpoint", mininterval=5, miniters=1,
+    ) as progress:
         for vid, rows in groupby(examples, key=lambda r: r["video_id"]):
             group = list(rows)
             video = Path(group[0]["video_path"]).resolve(strict=True)
@@ -93,6 +101,7 @@ def evaluate(run, device, budget, *, holdout=False):
                                   forced_answer=forced if row["ready"] else None, retrieved_events=list(ctx.events))
                     stream.write(json.dumps(result) + "\n")
                     results.append(result)
+                    progress.update(1)
     tmp.replace(run / f"{split}_predictions.jsonl")
     metrics = dict(epoch=epoch, split=split, **summarize(sorted(results, key=lambda r: (r["task_id"], r["current_time"]))))
     (run / f"{split}_metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")

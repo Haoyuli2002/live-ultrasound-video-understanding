@@ -17,8 +17,9 @@ class LongEvidence:
 class QwenRelevance:
     """Frozen VLM cross-encoder. Scores log P(Yes) - log P(No) on a representative image."""
 
-    def __init__(self, backbone):
+    def __init__(self, backbone, *, bf16=False):
         self.backbone = backbone
+        self.bf16 = bf16
         choices = [backbone.tokenizer.encode(word, add_special_tokens=False) for word in ("Yes", "No")]
         if any(len(ids) != 1 for ids in choices):
             raise ValueError("Expected single-token Yes/No labels for Qwen")
@@ -62,8 +63,10 @@ class QwenRelevance:
                                                   attention_mask=attention)
         embeds = self.backbone.embed_tokens(ids)
         embeds[image_mask] = images.reshape(n * patches, width).to(embeds)
-        logits = model(inputs_embeds=embeds, position_ids=positions, attention_mask=attention,
-                       use_cache=False, logits_to_keep=1, return_dict=True).logits[:, -1].float()
+        # The training optimizer keeps FP32 master weights; honor BF16 compute in retrieval too.
+        with torch.autocast(device.type, dtype=torch.bfloat16, enabled=self.bf16 and device.type == 'cuda'):
+            logits = model(inputs_embeds=embeds, position_ids=positions, attention_mask=attention,
+                           use_cache=False, logits_to_keep=1, return_dict=True).logits[:, -1].float()
         return (logits[:, self.yes] - logits[:, self.no]).cpu()
 
 
