@@ -1148,3 +1148,5 @@ User request (2026-12-03): drop retrieval; long Q-Former gets up to 120 frames u
 2026-12-03 · Baseline and Judge commit. Add offline QA and online Dispider/VideoLLM evaluation tools, Judge v2 export and validation, and document the scoring protocol. The offline, online and Judge unit suites passed all 24 tests.
 
 2026-12-03 · StreamRAG review commit. Include segmentation, review builders and templates, portable holdout16 artifact (Git LFS) and compact preview. Checked script syntax and verified the full artifact contains 16 embedded video datasets.
+
+2026-12-03 · Benchmark demo commit. Include ActivityNet-QA source and offline bundle (Git LFS) plus the MovieChat builder and template for separately loaded media. Rebuilt both pages in temporary directories and verified byte-for-byte matches with the workspace outputs.

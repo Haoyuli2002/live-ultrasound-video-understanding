@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#183f3d"><title>ActivityNet-QA · 视频证据回放</title>
+<style>
+:root{--ink:#182e30;--muted:#536969;--line:#cedbd7;--paper:#f5f7f3;--green:#006759;--pale:#d9eee4;--gold:#804714;--amber:#ffdfad;--mono:"IBM Plex Mono",ui-monospace,monospace}*{box-sizing:border-box}body{margin:0;background:var(--paper);font:16px/1.55 "Inter","Noto Sans CJK SC","Microsoft YaHei",sans-serif;color:var(--ink)}main,header>div,footer{max-width:1180px;margin:auto;padding:0 30px}header{background:#163f3d;color:white}header>div{height:60px;display:flex;align-items:center;justify-content:space-between}.brand{font-size:18px;font-weight:700;letter-spacing:-.04em}.brand i{display:inline-block;width:17px;height:17px;margin-right:10px;border:2px solid #b7efd2;vertical-align:-2px;box-shadow:inset 5px 0 0 #b7efd2}header small{color:#d7e8df;font:13px var(--mono)}h1,h2,h3,p{margin:0}h1{font-size:clamp(34px,4vw,54px);letter-spacing:-.055em;line-height:1.16}h2{font-size:22px;line-height:1.3}h3{font-size:17px}.intro{display:flex;gap:20px;align-items:end;justify-content:space-between;padding:34px 0 24px}.intro p{color:var(--muted);margin-top:8px}.stats{white-space:nowrap;font:14px var(--mono);color:var(--muted)}button,summary{font:inherit;cursor:pointer}button{color:inherit}button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #127a99;outline-offset:3px}.cases{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:20px}.case{display:flex;align-items:center;gap:12px;background:white;border:1px solid var(--line);border-radius:9px;padding:8px;text-align:left}.case[aria-pressed=true]{border-color:var(--green);box-shadow:0 0 0 1px var(--green);background:#edf6ee}.case img{width:64px;height:47px;object-fit:cover;border-radius:4px}.case strong,.case small{display:block}.case small{font:12px var(--mono);color:var(--muted);margin-top:3px}.grid{display:grid;grid-template-columns:minmax(0,1.36fr) minmax(300px,1fr);gap:18px;align-items:stretch}.player,.inspector,.film,.more{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:white}.player{display:flex;flex-direction:column}.player video{width:100%;height:clamp(245px,25vw,340px);display:block;object-fit:contain;background:#10191a}.control{padding:15px 18px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.btn{border:1px solid var(--line);background:#fff;border-radius:6px;padding:8px 13px;font-weight:600;font-size:14px}.primary{background:var(--green);color:white;border-color:var(--green)}.buttons{display:flex;gap:6px;flex-wrap:wrap}.current{font:14px var(--mono);color:var(--muted)}.inspector{padding:22px 24px;display:flex;flex-direction:column;gap:12px}.label{font-size:13px;letter-spacing:.04em;color:var(--muted);font-weight:600}.question{font:600 clamp(23px,2.2vw,31px)/1.22 Georgia,"Times New Roman",serif;letter-spacing:-.035em}.translation{font-size:15px;color:var(--muted)}.statebox{margin-top:auto;background:#f0f5ef;border:1px solid #dbe4dc;border-radius:8px;padding:14px 16px}.statehead{display:flex;gap:9px;align-items:center;margin-bottom:6px}.pill{display:inline-block;font:700 13px/1.3 var(--mono);padding:4px 7px;border-radius:4px}.wait{background:var(--amber);color:var(--gold)}.answer{background:var(--pale);color:#005442}.other{background:#e4e5ed;color:#48465a}.explain{font-size:16px}.footnote{color:var(--muted);font-size:13px}.film,.more{margin-top:16px;padding:20px 23px}.sectionhead{display:flex;align-items:baseline;gap:10px;justify-content:space-between;margin-bottom:12px}.frames{display:flex;gap:10px;overflow:auto;padding:3px 2px 8px}.frame{width:134px;flex:0 0 auto;overflow:hidden;border:1px solid var(--line);border-radius:6px;padding:0;background:white;text-align:left}.frame[aria-current=true]{border:2px solid var(--green)}.frame img{display:block;width:100%;height:78px;object-fit:cover;background:#121819}.frame span{display:block;padding:6px 8px;font-size:13px;font-weight:600}.frame b{font-family:var(--mono);margin-right:7px}.ticks{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.tick{padding:5px 9px;font:14px var(--mono);border:1px solid transparent;border-radius:5px}.tick[aria-current=true]{border-color:#102f2c;outline:1px solid #102f2c}summary{font-weight:650}.more h3{margin-top:16px}.more p{margin:5px 0}.more dl{display:grid;grid-template-columns:7em 1fr;gap:7px;margin:12px 0}.more dt{color:var(--muted)}.more dd{margin:0;overflow-wrap:anywhere}.rec{padding:9px 0;border-top:1px solid var(--line)}footer{padding-top:20px;padding-bottom:30px;color:var(--muted);font-size:13px}#feedback{color:#76371d}button:hover{filter:brightness(.97)}@media(max-width:760px){main,header>div,footer{padding-left:14px;padding-right:14px}.intro{align-items:start;flex-direction:column;gap:7px;padding:22px 0 18px}.grid{grid-template-columns:1fr}.cases{gap:6px}.case{flex-direction:column;align-items:stretch;gap:5px;padding:6px}.case img{width:100%;height:55px}.case strong{font-size:14px}.case small{font-size:12px}.inspector,.film,.more{padding:16px}.player video{height:clamp(220px,63vw,335px)}.sectionhead{flex-wrap:wrap;gap:3px}.control{padding:12px}.stats{font-size:13px}.more dl{grid-template-columns:1fr}.more dd{margin-bottom:4px}}
+.picker{display:flex;align-items:center;gap:10px;margin:0 0 14px}.picker label{font-weight:600;white-space:nowrap}.picker select{font:inherit;color:var(--ink);background:white;border:1px solid var(--line);border-radius:7px;padding:9px;width:min(100%,670px);min-width:0}.rec small{color:var(--muted)}[hidden]{display:none!important}
+.original-nav{display:flex;align-items:center;gap:18px;margin:0 0 15px}.original-nav a,.original-index a{color:var(--green);font-weight:650;text-underline-offset:3px}.original-index{display:flex;flex-wrap:wrap;gap:14px;margin:12px 0}.source-set{margin-top:21px}.source-list{width:100%;border-collapse:collapse;table-layout:fixed;font-size:15px}.source-list th,.source-list td{padding:9px 7px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;overflow-wrap:anywhere}.source-list th:first-child{width:3em}.source-list th:nth-child(2){width:41%}.source-list th:nth-child(3){width:22%}.source-list td[lang=en]{white-space:pre-wrap}.source-list small{display:block;color:var(--muted)}.source-list button{font-size:14px}.source-list summary{font-size:14px}.source-set h3{margin:0 0 6px}#originals{scroll-margin:12px}
+@media(max-width:620px){.source-list thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}.source-list tr{display:grid;grid-template-columns:2.4em minmax(0,1fr);padding:10px 0;border-bottom:1px solid var(--line)}.source-list td{grid-column:2;padding:2px 0;border:0}.source-list td:first-child{grid-column:1;grid-row:1/4}.source-list td:nth-child(3)::before{content:"原答 · ";color:var(--muted)}}
+.pager{display:flex;gap:6px}.picker select{flex:1}.inspector [lang=en]{white-space:pre-wrap;overflow-wrap:anywhere}.source-answer{font-size:20px}.decision{border-top:1px solid var(--line);padding-top:12px}.decision strong{display:block;margin:4px 0}.inspector .label{display:block;margin-bottom:4px}.converted{font-weight:600}.source-list button{margin-top:4px}@media(max-width:620px){.picker{flex-wrap:wrap}.picker label{flex:1}.picker select{order:1;flex-basis:100%;width:100%}.grid{gap:8px}}
+</style></head><body>
+<header><div><span class="brand"><i aria-hidden="true"></i>ActivityNet-QA</span><small>TRAIN SPLIT / 1 FPS</small></div></header>
+<main><div class="intro"><div><h1>视频与原始 QA 对照</h1><p>选择视频和原题，边看画面边核对数据集给出的答案。</p></div><div class="stats" id="stats"></div></div>
+<nav class="original-nav" aria-label="页面内容"><a href="#originals">全部原始 QA</a><a href="#replay">视频回放</a><a href="moviechat.html" id="moviechatLink">MovieChat-1K 长历史对照</a></nav>
+<nav id="replay" class="cases" aria-label="选择视频案例"></nav>
+<div class="picker"><label for="task">当前视频的原题</label><select id="task"></select><div class="pager"><button id="prev" class="btn">上一题</button><button id="next" class="btn">下一题</button></div></div>
+<div class="grid"><section class="player" aria-label="视频回放"><video id="video" preload="metadata" playsinline muted controls></video><div class="control"><div class="buttons"><button class="btn primary" id="segment">播放提问至首答</button><button class="btn" id="ask"></button><button class="btn" id="ans"></button></div><output class="current" id="clock"></output></div><p id="feedback" role="status"></p></section>
+<section class="inspector" aria-label="当前视频的问答"><div><span class="label" id="sourceId"></span><h2 id="oq" class="question" lang="en"></h2></div><div><span class="label">数据集原始答案</span><p id="oa" class="source-answer" lang="en"></p></div><div class="decision"><span class="label" id="result"></span><div id="converted"><p id="question" class="converted" lang="en"></p><p class="translation" id="translation"></p></div><p id="reason"></p></div><div class="statebox"><div class="statehead"><span id="state" class="pill"></span><span class="label" id="stateTitle"></span></div><p class="explain" id="explanation"></p></div></section></div>
+<section class="film"><div class="sectionhead"><h2>关键证据帧</h2><span class="footnote">点击画面定位到对应采样秒</span></div><div class="frames" id="frames"></div><h3>逐秒监督</h3><div class="ticks" id="ticks"></div><p id="boundary" class="footnote"></p></section>
+<details class="more" open><summary>转换后的参考标注</summary><dl id="annotation"></dl></details>
+<details class="more"><summary>独立前缀盲审记录</summary><div id="reviews"></div></details>
+<section id="originals" class="more" aria-labelledby="original-title"><h2 id="original-title">全部原始 QA</h2><div id="sourceLinks" class="original-index"></div><div id="sourceGroups"></div></section>
+</main><footer>样本来自 ActivityNet-QA 训练集。页面展示经模型复核的参考标注，尚未经过人工复核。</footer>
+<script id="dataset" type="application/json">__DATA__</script>
+<script>
+"use strict";
+const data=JSON.parse(document.getElementById("dataset").textContent);
+if(location.protocol==="file:")document.getElementById("moviechatLink").href="../../../results/moviechat_qa_pilot3/index.html";
+const $=id=>document.getElementById(id), video=$("video");
+const node=(tag,txt)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;return n};
+const btn=(cls,fn)=>{const b=node("button");b.type="button";b.className=cls;b.onclick=fn;return b};
+let selected=-1,item, stopAt=null, current=-1, mediaURL="", playSerial=0;
+const labels={instant:"即时",delayed:"延迟",abandoned:"放弃",pending:"待复核"};
+function group(t){
+ if(t<item.query_time)return ["提问前","other","问题尚未提出。"];
+ if(item.verified==="pending_boundary"&&t>=item.answer_time)return ["复核画面","other",item.note];
+ if(t===item.answer_time)return ["ANSWER","answer",item.reference_answer];
+ if(item.uncertain_times.includes(t))return ["模糊","other",item.verified==="pending_boundary"?item.note:"运动模糊，两次盲审均无法确定泡泡是否破裂。此秒跳过训练监督。"];
+ if(item.confirmed_wait_times.includes(t)){
+ const reason=item.wait_reasons.find(r=>r.t===t);
+ return ["WAIT","wait",reason?reason.reason:"此秒只监督 WAIT 动作，没有标注理由正文。"];
+ }
+ if(t<item.answer_time)return ["未审核","other","这个时点没有单独的盲审记录。"];
+ return ["已首答","other","本题已在 "+item.answer_time+" 秒首次可答，参考答案为 "+item.reference_answer];
+}
+function paint(){
+ const time=video.currentTime;
+ $("clock").textContent=time.toFixed(1)+" s";
+ const t=Math.floor(time+0.00001);
+ if(!item||t===current)return;
+ current=t;const [label,color,msg]=group(t);
+ $("state").textContent=label;$("state").className="pill "+color;
+ $("stateTitle").textContent=t+" 秒 · 当前标注";$("explanation").textContent=msg;
+ for(const b of document.querySelectorAll("[data-second]"))b.setAttribute("aria-current",String(Number(b.dataset.second)===t));
+}
+function seek(t){++playSerial;stopAt=null;video.pause();video.currentTime=t;paint()}
+function onProgress(){
+ if(stopAt!==null&&video.currentTime>=stopAt){seek(stopAt);return}
+ paint();
+}
+video.addEventListener("timeupdate",onProgress);video.addEventListener("seeked",onProgress);
+video.addEventListener("error",()=>{$("feedback").textContent="当前浏览器无法解码视频。"});
+async function segment(){
+ seek(item.query_time);const serial=playSerial;stopAt=item.answer_time;
+ try{await video.play();if(serial!==playSerial)return;const step=()=>{if(stopAt===null||serial!==playSerial)return;onProgress();if(!video.paused)requestAnimationFrame(step)};requestAnimationFrame(step)}
+ catch{if(serial===playSerial){stopAt=null;$("feedback").textContent="播放未开始，可使用播放器的播放按钮。"}}
+}
+function labelFor(t){
+ if(t===item.query_time&&t===item.answer_time)return "即时首答";
+ if(t<item.query_time)return "历史依据";
+ if(t===item.query_time)return "提问";
+ if(t===item.answer_time)return item.verified==="pending_boundary"?"复核画面":"首答";
+ if(item.uncertain_times.includes(t))return "模糊";
+ if(t>item.answer_time)return "后续证据";return "等待";
+}
+function select(i,j=0){
+ const changeVideo=selected!==i;
+ selected=i;
+ const collection=data[i],picker=$("task");
+ picker.replaceChildren(...collection.originals.map((q,j)=>{
+  const option=node("option",(j+1)+" / "+collection.originals.length+" · "+q.original_question);
+  option.value=String(j);return option;
+ }));
+ [...$("replay").children].forEach((b,j)=>b.setAttribute("aria-pressed",String(i===j)));
+ pick(j,changeVideo);
+}
+function pick(j,changeVideo=false){
+ ++playSerial;video.pause();stopAt=null;current=-1;
+ const collection=data[selected],row=collection.originals[j];
+ item=collection.tasks.find(q=>q.qa_id===row.qa_id);
+ $("task").value=String(j);$("prev").disabled=j===0;$("next").disabled=j===collection.originals.length-1;
+ $("sourceId").textContent="原始问题 · "+row.question_id;$("oq").textContent=row.original_question;$("oa").textContent=row.original_answer;
+ const pending=row.status==="pending";
+ $("result").textContent=pending?"边界待复核 · 未纳入训练":item?"转换后 · "+labels[row.status]:"放弃转换 · "+row.reason;
+ $("reason").textContent=item?"":row.detail;$("reason").hidden=!!item;
+ for(const section of [$("converted"),document.querySelector(".statebox"),document.querySelector(".film"),$("annotation").parentElement,$("reviews").parentElement,$("ask").parentElement])section.hidden=!item;
+ $("feedback").textContent="";
+ const start=item?item.query_time:changeVideo?0:video.currentTime;
+ video.onloadedmetadata=()=>seek(start);
+ if(changeVideo){
+  const old=mediaURL,bytes=Uint8Array.from(atob(collection.media),c=>c.charCodeAt(0));
+  mediaURL=URL.createObjectURL(new Blob([bytes],{type:"video/mp4"}));
+  video.removeAttribute("poster");video.src=mediaURL;video.load();if(old)URL.revokeObjectURL(old);
+ }else if(item&&video.readyState>=1){seek(start)}
+ if(!item){paint();return}
+ $("segment").hidden=item.query_time===item.answer_time;
+ $("question").textContent=item.question;$("translation").textContent=item.zh;
+ $("segment").textContent=pending?"播放至复核画面":"播放提问至首答";
+ document.querySelector(".film h3").textContent=pending?"已审时点（仅供复核）":"逐秒监督";
+ $("ask").textContent="提问 "+item.query_time+" s";$("ans").textContent=(pending?"复核 ":"首答 ")+item.answer_time+" s";
+ $("frames").replaceChildren(...item.ticks.map(t=>{const s=String(t),src=collection.images[t],b=btn("frame",()=>seek(t)),im=node("img");im.src=src;im.alt=collection.name+"，"+s+" 秒采样画面";const cap=node("span");cap.append(node("b",s+" s"),labelFor(t));b.dataset.second=s;b.append(im,cap);return b}));
+ const times=[...item.confirmed_wait_times,...item.uncertain_times,item.answer_time].sort((a,b)=>a-b);
+ $("ticks").replaceChildren(...times.map(t=>{const [lab,col]=group(t),b=btn("tick "+col,()=>seek(t));b.dataset.second=t;b.textContent=t+"s "+lab;return b}));
+ const e=item.evidence_windows[0];$("boundary").textContent=pending?item.note:"决定性证据窗 "+e.start+"–"+e.end+" 秒 · 首次可答 "+item.answer_time+" 秒。";
+ const fields=[["参考答案",item.reference_answer],...(item.trigger_criterion?[["触发条件",item.trigger_criterion]]:[]),...(item.note?[["转换说明",item.note]]:[]),["画面依据",e.fact]];
+ $("annotation").replaceChildren(...fields.flatMap(([k,v])=>[node("dt",k),node("dd",v)]));
+ $("reviews").replaceChildren(...item.reviews.map(r=>{const row=node("div");row.className="rec";const b=btn("btn",()=>seek(r.current_time));b.textContent=r.current_time+" s · "+r.decision;row.append(b,node("p",r.response));return row}));
+ paint();
+}
+$("replay").replaceChildren(...data.map((d,i)=>{const b=btn("case",()=>select(i)),im=node("img"),txt=node("span");im.src=d.images[d.tasks[0].answer_time];im.alt="";txt.append(node("strong",d.name),node("small",d.originals.filter(q=>q.status==="instant"||q.status==="delayed").length+" 题保留 / "+d.excluded.length+" 题放弃"+(d.originals.some(q=>q.status==="pending")?" / 1 题待复核":"")));b.append(im,txt);return b}));
+function showOriginals(){
+ const groups=data.map((collection,i)=>{
+  const section=node("section");section.className="source-set";section.id="source-"+i;
+  const jump=node("a",collection.name+" · "+collection.originals.length+" 题");jump.href="#"+section.id;$("sourceLinks").append(jump);
+  section.append(node("h3",collection.name));const table=node("table");table.className="source-list";table.setAttribute("aria-label",collection.name+"原始问答");
+  const head=table.createTHead().insertRow();
+  for(const name of ["编号","原始问题","原始答案","转换结果"]){const th=node("th",name);th.scope="col";head.append(th)}
+  const tbody=table.createTBody();for(const [j,row] of collection.originals.entries()){
+   const tr=tbody.insertRow();tr.dataset.id=row.question_id;
+   tr.insertCell().textContent=row.question_id.split("_").pop();
+   for(const value of [row.original_question,row.original_answer]){const td=tr.insertCell();td.lang="en";td.textContent=value}
+   const action=tr.insertCell();
+   if(row.status==="abandoned"){
+    const detail=node("details");detail.append(node("summary","放弃 · "+row.reason),node("small",row.detail));action.append(detail);
+   }else{action.append(node("span",labels[row.status]),node("br"))}
+   const link=btn("btn",()=>{select(i,j);location.hash="replay";$("replay").scrollIntoView();$("task").focus({preventScroll:true})});
+   link.textContent="对照视频";action.append(link);
+  }
+  section.append(table);return section;
+ });
+ $("sourceGroups").replaceChildren(...groups);
+}
+showOriginals();
+const tasks=data.flatMap(d=>d.tasks).filter(q=>q.verified!=="pending_boundary");
+$("stats").textContent=data.length+" 个视频 / "+data.reduce((n,d)=>n+d.originals.length,0)+" 道原题 / "+tasks.length+" 道已转换";
+$("prev").onclick=()=>pick($("task").selectedIndex-1);$("next").onclick=()=>pick($("task").selectedIndex+1);
+$("task").onchange=()=>pick(Number($("task").value));
+$("ask").onclick=()=>seek(item.query_time);$("ans").onclick=()=>seek(item.answer_time);$("segment").onclick=segment;
+const initial=new URLSearchParams(location.search).get("q");
+const initialVideo=data.findIndex(d=>d.originals.some(q=>q.question_id===initial));
+if(initialVideo>=0){select(initialVideo,data[initialVideo].originals.findIndex(q=>q.question_id===initial))}else{select(0)}
+</script></body></html>

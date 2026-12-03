@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MovieChat-1K · 长历史问答回放</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#1b3036;background:#f4f6f5;font:16px/1.53 system-ui,sans-serif}main,header>div{max-width:1220px;margin:auto;padding:16px 3vw}header{background:#173a3e;color:white}header>div{display:flex;justify-content:space-between;align-items:center}header a{color:white}h1{font-size:clamp(28px,4vw,46px);margin:14px 0 2px}h2{font-size:20px;margin:12px 0 6px}p{margin:6px 0}button,select,.file{font:inherit;border:1px solid #afbfbd;background:white;color:#1c4544;padding:7px 12px;border-radius:6px;cursor:pointer}button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #298b8b}button.sel{background:#10655d;color:white}nav,.bar{display:flex;flex-wrap:wrap;gap:8px;margin:13px 0}.grid{display:grid;grid-template-columns:1.12fr 1fr;gap:16px;align-items:start}.panel{padding:16px;border:1px solid #ccd7d3;background:white;border-radius:10px;min-width:0}video{display:block;width:100%;aspect-ratio:16/9;background:#152225}.meta,.sub{color:#546967}.answer{color:#176255;font-weight:650}.original{border-left:3px solid #b5c5b8;padding-left:9px;margin:10px 0}.question{font:600 22px/1.3 Georgia,serif}.source{font-family:ui-monospace,monospace;font-size:13px}.form{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px}select{max-width:100%;min-width:0;flex:1}a{color:#006956}.note{font-size:14px}input[type=file]{max-width:100%}details{margin-top:12px}summary{cursor:pointer;font-weight:600}.review{border-top:1px solid #e1e6e3;margin:10px 0;padding-top:8px}.pair{background:#e5eee7;padding:8px 12px;border-radius:6px;margin:10px 0}.time{font-variant-numeric:tabular-nums}.actions{display:flex;flex-wrap:wrap;gap:5px;margin:10px 0}.actions button{font-size:14px}#status{margin-top:6px}#catalog button{font-size:14px;margin:3px 4px 3px 0}article{overflow-wrap:anywhere}button:disabled{opacity:.5}@media(max-width:780px){.grid{grid-template-columns:1fr}.form{display:grid;grid-template-columns:auto 1fr}#entry{width:100%}.panel{padding:12px}}
+
+#detail{padding:clamp(16px,2.4vw,30px)}
+.field-label{color:#49615d;font-size:.875rem;font-weight:650;margin:0 0 4px}
+.type-line{display:flex;align-items:baseline;gap:12px;margin-bottom:16px}
+.type-line b{color:#135e55}
+#detail .question{margin:0 0 16px;font:600 clamp(1.25rem,2vw,1.55rem)/1.35 Georgia,serif}
+#detail details{border-top:1px solid #d5dfdc;padding:10px 0;margin:0}
+#detail summary{width:fit-content}
+#detail .section-title{font:650 1rem/1.45 system-ui,sans-serif;margin:0 0 6px}
+.timeline{list-style:none;padding:0;margin:0 0 12px}
+.decision-row{display:grid;grid-template-columns:6.7rem 1fr;gap:12px;align-items:baseline;border-top:1px solid #e4e9e7;padding:9px 0}
+.decision-row p{margin:0}
+.stamp{font-size:.875rem;font-weight:650;font-variant-numeric:tabular-nums;padding:5px 6px;background:#fff8e9;color:#69491a;border-color:#deceb0}
+.stamp.answered{background:#e8f4eb;color:#175444;border-color:#bad5c8}
+#detail .decision-section{margin:12px 0}
+#detail .answer{font-weight:550}
+@media(max-width:440px){.decision-row{grid-template-columns:1fr;gap:5px}.stamp{justify-self:start}}
+</style>
+<header><div><b>MovieChat-1K</b><a href="./index.html" id="back">ActivityNet-QA 对照页</a></div></header>
+<main><h1>长历史问答回放</h1><p id="stats" class="meta"></p><nav id="videos" aria-label="选择视频"></nav>
+<div class="form"><label for="entry">原题与派生题</label><select id="entry"></select></div>
+<div class="grid"><section class="panel"><video id="v" controls playsinline preload="metadata"></video>
+<p id="status" class="note" role="status"></p><div class="bar"><a id="download" target="_blank" rel="noopener">从官方训练集打开本片</a><label>载入同名 MP4 <input id="file" type="file" accept="video/mp4"></label></div><div class="actions" id="times"></div></section><article class="panel" id="detail"></article></div>
+<section class="panel" style="margin-top:16px"><h2>本片的题目</h2><div id="catalog"></div></section></main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+"use strict";
+const d=JSON.parse(document.getElementById("data").textContent),$=id=>document.getElementById(id);
+const titles={"90":"狐狸与挖掘现场","108":"丛林与海滩","10":"舞会与家庭聚餐"};
+const modes={history_delay:"长历史 · 延迟作答",composed:"双原题合成 · 等待与回忆",delay:"延迟作答",history:"历史回忆",local:"即时对照",global:"全片前缀核对"};
+const disposition={converted:"已转写",pending:"待复核",abandoned:"放弃"};
+const configs=d.videos,vid=$("v"),files=new Map();
+let video,entries=[],selected,pendingTime=0;
+function node(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+function button(text,fn){const b=node("button",text);b.onclick=fn;return b}
+function time(t){return Math.floor(t/60)+":"+String(t%60).padStart(2,"0")}
+function jump(t){pendingTime=t;if(vid.readyState>=1){vid.pause();vid.currentTime=t}}
+function loadVideo(){const remote="https://huggingface.co/datasets/Enxin/MovieChat-1K_train/resolve/"+video.revision+"/"+video.source_video;
+ $("download").href=remote;$("status").textContent="正在载入视频…";
+ vid.src=files.get(video.video_id)||(location.protocol==="file:"?video.path:"./moviechat-media/"+video.video_id+".mp4");vid.load()}
+vid.onloadedmetadata=()=>{vid.currentTime=pendingTime;$("status").textContent="当前视频 "+video.video_id+".mp4 · "+time(Math.floor(vid.duration))};
+vid.onerror=()=>{$("status").textContent="视频加载失败。你也可以打开下方的官方原片，或选择已下载的同名 MP4。"};
+$("file").onchange=()=>{const f=$("file").files[0];if(!f)return;if(f.name!==video.video_id+".mp4"){$("status").textContent="本片需要 "+video.video_id+".mp4，请核对文件名。";return}
+ const old=files.get(video.video_id);if(old)URL.revokeObjectURL(old);files.set(video.video_id,URL.createObjectURL(f));loadVideo()};
+function chooseVideo(id,initial){video=configs.find(v=>v.video_id===id);
+ const singles=new Map(d.qa.filter(q=>q.video_id===id&&q.source_ids.length===1).map(q=>[q.source_ids[0],q]));
+ const orig=d.source_audit.filter(a=>a.video_id===id),synth=d.qa.filter(q=>q.video_id===id&&q.source_ids.length>1);
+ entries=[...synth.map(q=>({id:q.qa_id,label:"合成对照 · "+q.question,q})),...orig.map(a=>({id:a.source_id,label:a.source_id+" · "+(singles.get(a.source_id)?.question??disposition[a.status]),a,q:singles.get(a.source_id)}))];
+ $("entry").replaceChildren(...entries.map(e=>{const o=node("option",e.label);o.value=e.id;return o}));
+ $("catalog").replaceChildren(...entries.map(e=>button(e.a?e.id+" · "+disposition[e.a.status]:"双原题合成",()=>select(e.id))));
+ [...$("videos").children].forEach(b=>b.classList.toggle("sel",b.dataset.id===id));$("file").value="";vid.removeAttribute("src");vid.load();
+ const first=entries.find(e=>e.id===initial)||entries.find(e=>e.q&&["history_delay","composed","history"].includes(e.q.mode))||entries[0];select(first.id);loadVideo()}
+function select(id){const e=entries.find(x=>x.id===id);selected=e;$("entry").value=id;const q=e.q,detail=$("detail"),times=$("times");
+ detail.replaceChildren();times.replaceChildren();
+ function seekButton(label,t){times.append(button(label+" "+time(t),()=>jump(t)))}
+ const sources=e.a?[e.a]:q.source_ids.map(s=>d.source_audit.find(x=>x.source_id===s));
+ const original=node("details");
+ original.append(node("summary",sources.length===1?"原来的问题":"原来的问题（"+sources.length+" 道）"));
+ for(const a of sources){
+  const box=node("div",null,"original");
+  box.append(node("div",a.source_id+" · "+(a.kind==="global"?"全局原题":"原断点 "+time(a.source_second)+" · 源帧 "+a.source_frame),"source"),
+   node("p",a.original_question),node("p","原答 · "+a.original_answer,"answer"));
+  original.append(box);
+  if(a.source_second!==null)seekButton("原断点",a.source_second);
+ }
+ if(!q){
+  detail.append(node("h2",disposition[e.a.status]),node("p",e.a.note),original);
+  jump(e.a.source_second??0);return;
+ }
+ const type=node("div",null,"type-line");
+ type.append(node("span","问题类型","field-label"),node("b",modes[q.mode]));
+ detail.append(type,node("p","问题","field-label"),node("h2",q.question,"question"),original);
+ seekButton("提问",q.query_time);
+ seekButton(q.query_time<q.answer_time?"首次可答":"作答",q.answer_time);
+ for(const w of q.evidence_windows)times.append(button("证据 "+time(w.start)+"–"+time(w.end),()=>jump(w.start)));
+ const section=node("section",null,"decision-section"),list=node("ol",null,"timeline");
+ function decision(t,label,reason){
+  const row=node("li",null,"decision-row"),stamp=button(time(t)+" · "+label,()=>jump(t));
+  stamp.className=label==="WAIT"?"stamp":"stamp answered";
+  row.append(stamp,node("p",reason,label==="ANSWER"?"answer":null));list.append(row);
+ }
+ section.append(node("h3",q.wait_reasons.length?"等待理由与参考答案":"参考答案","section-title"),list);
+ for(const w of q.wait_reasons)decision(w.t,"WAIT",w.reason);
+ decision(q.answer_time,"ANSWER",q.reference_answer);
+ detail.append(section);
+ const reviews=d.reviews.filter(r=>r.task_id===q.qa_id),short=reviews.find(r=>r.scope==="recent30");
+ if(short){
+  const box=node("details");
+  box.append(node("summary","最近 30 秒盲审对照"),node("p",time(short.current_time)+" · "+short.decision+" · "+short.response));
+  detail.append(box);
+ }
+ const block=node("details");
+ block.append(node("summary","转写说明与视觉证据"),node("p",q.note,"sub"));
+ for(const w of q.evidence_windows)block.append(node("p",time(w.start)+"–"+time(w.end)+" · "+w.fact));
+ for(const r of reviews.filter(r=>r.scope!=="recent30")){
+  const row=node("div",null,"review");
+  row.append(button(time(r.current_time)+" · "+r.decision,()=>jump(r.current_time)),node("p","完整前缀可见 · "+r.response));block.append(row);
+ }
+ detail.append(block);jump(q.query_time);
+}
+$("entry").onchange=()=>select($("entry").value);
+for(const v of configs){const b=button(v.video_id+" · "+titles[v.video_id],()=>chooseVideo(v.video_id));b.dataset.id=v.video_id;$("videos").append(b)}
+$("stats").textContent=configs.length+" 段训练视频 · "+d.source_audit.length+" 道原题 · "+d.qa.filter(q=>q.source_ids.length===1).length+" 道单题转写 · "+d.qa.filter(q=>q.source_ids.length>1).length+" 道双原题合成";
+if(location.protocol==="file:")$("back").href="../../demo/activitynet-qa/dist/index.html";
+const initial=new URLSearchParams(location.search).get("q"),record=d.qa.find(q=>q.qa_id===initial)||d.source_audit.find(a=>a.source_id===initial);
+chooseVideo(record?.video_id||"90",record?.source_ids?.length===1?record.source_ids[0]:initial);
+</script></html>
