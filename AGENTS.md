@@ -16,6 +16,7 @@ The user requires `programs.md` at the repository root to be updated whenever a 
 - Use `/dss/mcmlscratch/04/ge75vid2/haoyu/live-ultrasound-video-understanding/cluster_data/experiments/<stage-or-model>/<unique-run>/` for new training runs. The repository `cluster_data` link may be used after resolving and verifying its scratch target.
 - Resolve output paths and symlinks before submission. Keep the full run on scratch; home `results/` may contain small reports or links to scratch runs. Freeze this path in the submitted configuration and record it in `programs.md`.
 - Existing checkpoints remain intact unless migration or deletion is separately requested.
+- Retain a separate checkpoint for every completed epoch in all future training runs, including resumed runs. Never use only an overwritten latest checkpoint. Keep epoch files on scratch and use a lightweight latest link when supported. Do not prune epoch checkpoints without user authorization. Verify this policy in each submitted frozen entry point.
 
 ## Independent model architectures
 
