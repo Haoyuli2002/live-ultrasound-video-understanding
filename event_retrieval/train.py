@@ -1,5 +1,7 @@
 """Joint training on disjoint Stage3 splits or an explicit QA overfit set."""
 import argparse
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from functools import partial
 import json
@@ -27,6 +29,7 @@ from .prebuild import prepare_indexes
 from .replay import index_source
 from .retrieve import QuestionSession, QwenRelevance
 from .uniform_history import uniform_history
+from .workspaces import GENERAL_RUNS, ULTRASOUND_RUNS, training_input, within
 
 
 def load_split(directory, split):
@@ -134,7 +137,46 @@ def ordered_videos(rows, seed, shuffle):
         yield video, examples
 
 
-def run_split(rows, cache, model_path, towers, decoder, optimizer=None, seed=0, batch_size=1, bf16=False, retrieval_batch_size=4, metrics=None, gradient_accumulation=1, progress=None, prepare=None):
+def _prepared_rows(rows, cache, model_path, towers, scorer, prepare, retrieval_batch_size, seed, shuffle, workers):
+    """Yield (row, prepared example) in run order. Without workers each video's index is opened once and
+    used serially. With workers, CPU-only preparation (no GPU scorer) runs ahead in a thread pool; each task
+    opens its own read-only SQLite connection, and results are yielded in exactly the serial order."""
+    ordered = (row for _, examples in ordered_videos(rows, seed, shuffle) for row in examples)
+
+    def load(index, row):
+        if not 0 <= row['current_time'] <= index.eof:
+            raise ValueError('Decision outside the indexed video')
+        return prepare(index, row, towers, scorer, retrieval_batch_size=retrieval_batch_size)
+
+    def open_index(row):
+        video = Path(row['video_path']).resolve(strict=True)
+        return closing(EventIndex(cache / (row['video_id'] + '.sqlite'), row['video_id'],
+                                  index_source(video, model_path), read_only=True))
+
+    if not workers:
+        for video_id, examples in ordered_videos(rows, seed, shuffle):
+            with open_index(examples[0]) as index:
+                for row in examples:
+                    yield row, load(index, row)
+        return
+
+    def task(row):
+        with open_index(row) as index:
+            return load(index, row)
+
+    with ThreadPoolExecutor(workers) as pool:
+        inflight = deque()
+        for row in ordered:
+            inflight.append((row, pool.submit(task, row)))
+            if len(inflight) >= 4 * workers:
+                head, future = inflight.popleft()
+                yield head, future.result()
+        while inflight:
+            head, future = inflight.popleft()
+            yield head, future.result()
+
+
+def run_split(rows, cache, model_path, towers, decoder, optimizer=None, seed=0, batch_size=1, bf16=False, retrieval_batch_size=4, metrics=None, gradient_accumulation=1, progress=None, prepare=None, prefetch_workers=0):
 
     prepare = prepare or prepare_decision
 
@@ -156,13 +198,9 @@ def run_split(rows, cache, model_path, towers, decoder, optimizer=None, seed=0, 
     mean_weight = sum(row.get("loss_weight", 1) for row in rows) / len(rows)
     if optimizer is not None:
         optimizer.zero_grad(set_to_none=True)
-    for video_id, examples in ordered_videos(rows, seed, optimizer is not None):
-        video = Path(examples[0]['video_path']).resolve(strict=True)
-        with closing(EventIndex(cache / (video_id + '.sqlite'), video_id, index_source(video, model_path), read_only=True)) as index:
-            for row in examples:
-                if not 0 <= row['current_time'] <= index.eof:
-                    raise ValueError('Decision outside the indexed video')
-                pending.append(prepare(index, row, towers, scorer, retrieval_batch_size=retrieval_batch_size))
+    for row, example in _prepared_rows(rows, cache, model_path, towers, scorer, prepare, retrieval_batch_size,
+                                       seed, optimizer is not None, prefetch_workers):
+                pending.append(example)
                 pending_weights.append(row.get("loss_weight", 1) / mean_weight)
                 processed += 1
                 if len(pending) == batch_size or processed == len(rows):
@@ -192,13 +230,17 @@ def run_split(rows, cache, model_path, towers, decoder, optimizer=None, seed=0, 
     return total / len(rows)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(*, general_video=False):
+    description = "Train Event Retrieval on general-video manifests." if general_video else __doc__
+    parser = argparse.ArgumentParser(description=description)
     for name in ('model', 'qformer', 'run'):
         parser.add_argument('--' + name, type=Path, required=True)
     datasets = parser.add_mutually_exclusive_group(required=True)
-    datasets.add_argument('--data', type=Path, help='Disjoint Stage3 training and holdout manifests')
-    datasets.add_argument('--overfit-qa', type=Path, help='Audited 11-field QA release for memorization')
+    datasets.add_argument('--data', type=Path, help='Disjoint training and holdout manifests')
+    if general_video:
+        parser.set_defaults(overfit_qa=None)
+    else:
+        datasets.add_argument('--overfit-qa', type=Path, help='Audited 11-field QA release for memorization')
     parser.add_argument('--save-every', type=int, choices=[1], default=1, help='Retain every epoch checkpoint (required; only 1 is supported)')
     parser.add_argument('--cpu-adamw', action='store_true', help='Keep FP32 AdamW state and updates on CPU')
     parser.add_argument('--require-fla', action='store_true', help='Fail if any Qwen linear-attention layer uses the high-memory torch fallback')
@@ -221,18 +263,27 @@ def main():
                         help='Retrieval-free long history: uniformly sample up to N (<=120) frames before the recent window')
     parser.add_argument('--loss-objective', choices=['endpoint', 'action_body', 'ntp'],
                         help='Fresh QA overfit defaults to action_body. Resume uses the saved objective.')
+    parser.add_argument('--prefetch-workers', type=int, default=0,
+                        help='Threads that read and assemble uniform-history examples ahead of the GPU (requires --history-frames); results and order are unchanged')
     parser.add_argument('--seed', type=int, default=0)
     parser.add_argument('--resume', action='store_true', help='Continue after the last completed epoch')
     parser.add_argument('--device', default='cuda' if torch.cuda.is_available() else 'cpu')
     args = parser.parse_args()
+    if general_video and not args.resume:
+        if args.raw_recent_frames is None:
+            args.raw_recent_frames = 2
+        if args.loss_objective is None:
+            args.loss_objective = "ntp"
     if min(args.epochs, args.batch_size, args.holdout_batch_size, args.save_every, args.retrieval_batch_size, args.log_every_steps) < 1 or not all(math.isfinite(x) and x > 0 for x in [args.lr, args.llm_lr]):
         parser.error("Expected positive epochs and learning rates")
     if not math.isfinite(args.log_every_seconds) or args.log_every_seconds <= 0:
         parser.error("Logging interval must be finite and positive")
-    data, run = (args.data or args.overfit_qa).resolve(), args.run.resolve()
-    root = Path('/dss/mcmlscratch/04/ge75vid2/haoyu/live-ultrasound-video-understanding/cluster_data/experiments/event_retrieval')
-    if root not in run.parents:
-        parser.error(f"Choose a new run directory under {root}")
+    root = GENERAL_RUNS if general_video else ULTRASOUND_RUNS
+    try:
+        run = within(args.run, root)
+        data = training_input(args.data or args.overfit_qa, general_video)
+    except ValueError as error:
+        parser.error(str(error))
     objective = args.loss_objective or ('action_body' if args.overfit_qa else 'endpoint')
     raw_recent_frames = args.raw_recent_frames or 0
     if args.resume:
@@ -275,9 +326,13 @@ def main():
             parser.error("Train and holdout videos overlap")
         manifests = [folder / name for folder in (data, data / 'holdout')
                      for name in ('samples.jsonl', 'tasks.jsonl', 'video_map.json')]
+    for path in [*manifests, *{r['video_path'] for r in train + (holdout or [])}]:
+        training_input(path, general_video)
     config = dict(model=str(args.model.resolve(strict=True)), qformer=str(args.qformer.resolve(strict=True)),
                   data=str(data), lr=args.lr, llm_lr=args.llm_lr, seed=args.seed, batch_size=args.batch_size,
                   manifests={str(p.relative_to(data)): digest(p) for p in manifests})
+    if general_video:
+        config["data_domain"] = "general_video"
     if world > 1:
         config.update(world_size=world, effective_batch_size=args.batch_size * world * ga)
     if ga > 1:
@@ -329,6 +384,8 @@ def main():
                                              llm_width=backbone.llm_width, raw_recent_frames=raw_recent_frames,
                                              recent_window=args.recent_window).to(args.device)
     prepare = partial(prepare_decision, history_frames=args.history_frames)
+    if args.prefetch_workers < 0 or (args.prefetch_workers and not args.history_frames):
+        parser.error('--prefetch-workers needs --history-frames: retrieval scoring uses the GPU and stays serial')
     decoder = AnswerDecoder(backbone, separate_action_loss=objective == "action_body", token_mean_ntp=objective == "ntp")
     optimizer = joint_optimizer(backbone, towers, args.lr, args.llm_lr)
     if args.cpu_adamw:
@@ -370,12 +427,14 @@ def main():
                     args.bf16, args.retrieval_batch_size, on_update=progress.update if rank == 0 else None, metrics=metrics)
             else:
                 metrics["train_loss"] = run_split(train, cache, args.model, towers, decoder, optimizer, args.seed + epoch, args.batch_size, args.bf16,
-                                       retrieval_batch_size=args.retrieval_batch_size, metrics=metrics, gradient_accumulation=ga, progress=progress, prepare=prepare)
+                                       retrieval_batch_size=args.retrieval_batch_size, metrics=metrics, gradient_accumulation=ga, progress=progress, prepare=prepare,
+                                       prefetch_workers=args.prefetch_workers)
             if rank == 0 and holdout is not None:
                 progress.phase('holdout')
                 metrics['holdout_loss'] = run_split(holdout, cache, args.model, towers, decoder,
                                                     batch_size=args.holdout_batch_size, bf16=args.bf16,
-                                                    retrieval_batch_size=args.retrieval_batch_size, metrics=metrics, progress=progress, prepare=prepare)
+                                                    retrieval_batch_size=args.retrieval_batch_size, metrics=metrics, progress=progress, prepare=prepare,
+                                                    prefetch_workers=args.prefetch_workers)
                 metrics['holdout_endpoints'] = len(holdout)
                 metrics['holdout_batch_size'] = args.holdout_batch_size
                 metrics['holdout_batches'] = math.ceil(len(holdout) / args.holdout_batch_size)

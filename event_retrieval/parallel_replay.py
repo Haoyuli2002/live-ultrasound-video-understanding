@@ -167,6 +167,8 @@ def replay_group(videos, backbone, towers, decoder, scorer, device, bf16, batch_
 
 
 def main():
+    from .workspaces import ultrasound_path
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', required=True, type=Path, help='Joint overfit checkpoint directory')
     parser.add_argument('--output', required=True, type=Path, help='New scratch output directory')
@@ -179,8 +181,8 @@ def main():
     args = parser.parse_args()
     if min(args.videos, args.generation_batch_size, args.retrieval_batch_size, args.max_new_tokens) < 1:
         parser.error('Batch sizes and token budget must be positive')
-    run = args.run.resolve(strict=True)
-    out = args.output.resolve()
+    run = ultrasound_path(args.run.resolve(strict=True))
+    out = ultrasound_path(args.output)
     if args.holdout and any((run / name).exists() for name in ('holdout_predictions.jsonl', 'holdout_metrics.json')):
         parser.error("Use a fresh per-epoch evaluation directory to preserve previously published holdout results")
     out.mkdir(parents=True, exist_ok=False)

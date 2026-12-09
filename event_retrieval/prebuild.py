@@ -16,6 +16,7 @@ import numpy as np
 from PIL import Image
 import torch
 
+from .video_window import source_window
 from .causal_decode import CausalReader
 from .index import EventIndex, index_identity
 from .replay import frame_pixels, index_source
@@ -56,16 +57,24 @@ def _prepare_video(vid, video, cache, shared, model_path, seed_dir):
 def _decode_chunks(video, start, batch_size):
     from decord import VideoReader, cpu, DECORDError
 
+    video, origin, end = source_window(video)
     reader = VideoReader(str(video), ctx=cpu(0), num_threads=1)
     stamps = reader.get_frame_timestamp(np.arange(len(reader)))
     pts = stamps[:, 0].tolist()
     duration = float(stamps[-1, 1])
+    if end is not None:
+        if end > duration or origin >= duration:
+            raise ValueError(f"Window [{origin}, {end}] outside {video} duration {duration}")
+        # Include the observed endpoint when it lies on a whole second inside the
+        # source. EventIndex requires EOF strictly after the last stored frame.
+        duration = end - origin if end == duration else math.nextafter(end - origin, math.inf)
     with ExitStack() as stack:
         fallback = None
         for first in range(start, math.ceil(duration), batch_size):
             meta, pixels = [], []
             for second in range(first, min(first + batch_size, math.ceil(duration))):
-                i = bisect.bisect_right(pts, second) - 1
+                source_time = origin + second
+                i = bisect.bisect_right(pts, source_time) - 1
                 if i < 0:
                     raise ValueError(f"No observable frame at {second}s")
                 if fallback is None:
@@ -74,12 +83,13 @@ def _decode_chunks(video, start, batch_size):
                         image = rgb.asnumpy() if hasattr(rgb, 'asnumpy') else np.asarray(rgb)
                         frame_pts = pts[i]
                     except DECORDError:
-                        fallback = stack.enter_context(closing(CausalReader(video, second)))
+                        fallback = stack.enter_context(closing(CausalReader(video, source_time)))
                         print(f'{video.stem}: switching to sequential PTS decoding at {second}s', flush=True)
                 if fallback is not None:
-                    image, frame_pts = fallback.at(second)
+                    image, frame_pts = fallback.at(source_time)
                 pixels.append(frame_pixels(Image.fromarray(image)))
-                meta.append((second, frame_pts))
+                local_pts = frame_pts if end is None else max(0.0, min(second, frame_pts - origin))
+                meta.append((second, local_pts))
             yield meta, torch.stack(pixels).unsqueeze(2)
     yield duration, None
 

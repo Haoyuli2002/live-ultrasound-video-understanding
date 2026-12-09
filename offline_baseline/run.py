@@ -3,7 +3,14 @@
 Each decision re-runs an offline VLM on the causal prefix [0, t] of the video:
 at most --frames frames (the latest --recent seconds always included, older
 seconds uniformly sampled), each labelled with its timestamp. The model decides
-by prompt whether to answer or output WAIT. Three passes share one call cache:
+by prompt whether to answer or output WAIT.
+
+--protocol replay (default): natural replay from query_time every second until the
+first answer or answer_time + --max-late-seconds. Timing uses answer_window: before it = early
+(one forced answer at answer_time is the answer graded), inside it (inclusive) =
+on_time, after it = late (both graded as given), no answer by the cap = never.
+
+--protocol full (older runs) adds the following, sharing one call cache:
 
 * natural replay: from query_time every second until the first answer (or the
   video end / --max-late-seconds), mirroring event_retrieval/parallel_replay.py;
@@ -113,6 +120,12 @@ def replay_times(query_time, duration, answer_time, max_late):
 
 def timing(first, gt):
     return 'never' if first is None else 'early' if first < gt else 'late' if first > gt else 'on_time'
+
+
+def window_timing(first, window):
+    """Replay protocol: early before answer_window, on_time inside it (inclusive), late after it."""
+    lo, hi = window
+    return 'never' if first is None else 'early' if first < lo else 'late' if first > hi else 'on_time'
 
 
 def decode_video(path, cache_path=None):
@@ -299,7 +312,7 @@ class Runner:
         self.calls.close()
 
 
-def evaluate(runner, sources, tasks, samples, max_late, log=None):
+def evaluate(runner, sources, tasks, samples, max_late, log=None, protocol='full'):
     # 1. Natural replay: every video's clock advances together, so each round batches all
     #    still-waiting questions across videos.
     state = {x['task_id']: replay_times(x['query_time'], sources[x['video_id']].duration,
@@ -310,7 +323,7 @@ def evaluate(runner, sources, tasks, samples, max_late, log=None):
     rounds = 0
     # Replay length is unknown in advance (it depends on when the model answers), so the
     # bar counts resolved questions; its ETA is a rough guide, the later phases are exact.
-    bar = tqdm(total=len(tasks), desc='1/3 replay: questions resolved', unit='q', mininterval=10,
+    bar = tqdm(total=len(tasks), desc='1/2 replay: questions resolved' if protocol == 'replay' else '1/3 replay: questions resolved', unit='q', mininterval=10,
                dynamic_ncols=True)
     while now:
         runner.run(sources, [(by_id[tid], 'decide', t) for tid, t in now.items()])
@@ -331,6 +344,14 @@ def evaluate(runner, sources, tasks, samples, max_late, log=None):
         if log and (rounds <= 5 or rounds % 50 == 0):
             log(dict(phase='replay', round=rounds, pending=len(now), answered=len(first), calls=len(runner.cache)))
     bar.close()
+    if protocol == 'replay':
+        # Early answers: one forced answer at answer_time is what gets graded.
+        early = [(x, 'forced', x['answer_time']) for x in tasks
+                 if x['task_id'] in first and first[x['task_id']] < x['answer_time']]
+        runner.run(sources, early, desc='2/2 forced answers at answer_time (early only)')
+        if log:
+            log(dict(phase='done', rounds=rounds, calls=len(runner.cache)))
+        return first, last_seen
     # 2. Fixed annotated decision points, independent of the replay (mostly cache hits).
     runner.run(sources, [(by_id[s['task_id']], 'decide', s['meta']['current_time']) for s in samples],
                desc='2/3 fixed annotated points')
@@ -341,6 +362,31 @@ def evaluate(runner, sources, tasks, samples, max_late, log=None):
     if log:
         log(dict(phase='done', rounds=rounds, calls=len(runner.cache)))
     return first, last_seen
+
+
+def replay_rows(tasks, cache, first, last_seen, overlap, model_label, durations):
+    rows = []
+    for x in tasks:
+        tid = x['task_id']
+        f = first.get(tid)
+        status = window_timing(f, x['answer_window'])
+        nat = cache[(tid, 'decide', float(f))] if f is not None else None
+        forced = cache[(tid, 'forced', float(x['answer_time']))] if status == 'early' else None
+        graded = forced if forced else nat
+        rows.append(dict(
+            task_id=tid, video_id=x['video_id'], question=x['question'], qa_type=x['qa_type'],
+            response_group=x['response_group'], query_time=x['query_time'], answer_time=x['answer_time'],
+            answer_window=x['answer_window'], reference_answer=x['reference_answer'],
+            first_answer_time=float(f) if f is not None else None,
+            natural_answer=nat['body'] if nat else None,
+            natural_answer_status='generated' if nat else 'missing_answer',
+            timing=status, replay_last_observed_time=float(last_seen[tid]),
+            video_duration=durations[x['video_id']],
+            early_forced_answer=forced['body'] if forced else None,
+            graded_answer=graded['body'] if graded else None,
+            graded_answer_source='forced_at_answer_time' if forced else 'natural' if nat else None,
+            overfit_overlap=x['video_id'] in overlap, model=model_label))
+    return rows
 
 
 def question_rows(tasks, cache, first, last_seen, overlap, model_label, durations):
@@ -371,6 +417,15 @@ def question_rows(tasks, cache, first, last_seen, overlap, model_label, duration
 def summarize(rows, samples, cache, args, model_label):
     def rate(n, d):
         return dict(n=n, d=d, rate=n / d if d else None)
+    if getattr(args, 'protocol', 'full') == 'replay':
+        return dict(schema_version=SCHEMA, model=model_label, protocol='replay', questions=len(rows),
+                    timing={g: dict(Counter(r['timing'] for r in rows if g == 'all' or r['response_group'] == g))
+                            for g in ('all', 'immediate', 'delayed')},
+                    on_time=rate(sum(r['timing'] == 'on_time' for r in rows), len(rows)),
+                    early_forced=sum(r['early_forced_answer'] is not None for r in rows),
+                    model_calls=len(cache),
+                    truncated_outputs=sum(c['finish_reason'] == 'length' for c in cache.values()),
+                    note='Semantic scores come from the separate Judge; this file holds timing/action only.')
     pts = Counter()
     for s in samples:
         a = cache[(s['task_id'], 'decide', float(s['meta']['current_time']))]['action']
@@ -407,6 +462,9 @@ def main():
     p.add_argument('--batch-size', type=int, default=8)
     p.add_argument('--max-late-seconds', type=float, default=None,
                    help='Stop replay this long after answer_time (default: video end, as in our replay)')
+    p.add_argument('--protocol', choices=('replay', 'full'), default='replay',
+                   help='replay: one natural replay + forced answer at answer_time for early answers; '
+                        'full: also fixed annotated points and forced answers at query_time')
     p.add_argument('--video', action='append', help='Restrict to these video IDs (smoke tests)')
     p.add_argument('--limit-tasks', type=int, help='First N tasks per video (smoke tests)')
     p.add_argument('--device', default='cuda')
@@ -452,6 +510,7 @@ def main():
                                                    batch_size=args.batch_size, code_sha256=sha256(__file__),
                                                    at=time.strftime('%Y-%m-%dT%H:%M:%S')))
         prev['max_late_seconds'] = args.max_late_seconds
+        prev['protocol'] = args.protocol
         (out / 'config.json').write_text(json.dumps(prev, indent=2, ensure_ascii=False) + '\n')
     else:
         out.mkdir(parents=True, exist_ok=False)
@@ -462,7 +521,7 @@ def main():
                    frame_rule='integer seconds 0..floor(t); latest frame with PTS <= second; '
                               'latest `recent` seconds kept, older uniformly sampled; aspect-preserving pad',
                    max_new_tokens=args.max_new_tokens, decoding='greedy', batch_size=args.batch_size,
-                   max_late_seconds=args.max_late_seconds, decide_instruction=DECIDE_INSTRUCTION,
+                   max_late_seconds=args.max_late_seconds, protocol=args.protocol, decide_instruction=DECIDE_INSTRUCTION,
                    forced_instruction=FORCED_INSTRUCTION, video_filter=args.video, limit_tasks=args.limit_tasks,
                    argv=sys.argv)
         (out / 'config.json').write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + '\n')
@@ -485,8 +544,8 @@ def main():
 
     def log(rec):
         print(json.dumps(dict(rec, elapsed_s=round(time.time() - start, 1))), flush=True)
-    first, last_seen = evaluate(runner, sources, all_tasks, samples, args.max_late_seconds, log)
-    rows = question_rows(all_tasks, cache, first, last_seen, overlap, args.model_label, durations)
+    first, last_seen = evaluate(runner, sources, all_tasks, samples, args.max_late_seconds, log, args.protocol)
+    rows = (replay_rows if args.protocol == 'replay' else question_rows)(all_tasks, cache, first, last_seen, overlap, args.model_label, durations)
     with (out / 'answers_by_question.jsonl').open('w') as f:
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + '\n')

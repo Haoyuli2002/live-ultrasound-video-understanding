@@ -8,6 +8,7 @@ from pathlib import Path
 import torch
 from tqdm import tqdm
 
+from .workspaces import ultrasound_path
 from endtoend.data import digest
 from .train import (AnswerDecoder, EventIndex, EventQFormers, Qwen35Backbone, QwenRelevance,
                     index_source, load_overfit, load_split, prepare_decision, restore)
@@ -46,10 +47,13 @@ def summarize(rows):
 
 @torch.inference_mode()
 def load_evaluator(run, device, *, holdout=False):
+    run = ultrasound_path(run)
     cfg = json.loads((run / "config.json").read_text())
+    if cfg.get("data_domain") == "general_video":
+        raise ValueError("General-video checkpoint supplied to the ultrasound evaluator")
     if (cfg.get("mode") == "overfit") == holdout:
         raise ValueError("Requested evaluation split differs from the training configuration")
-    data = Path(cfg["data"])
+    data = ultrasound_path(cfg["data"])
     if any(digest(data / name) != value for name, value in cfg["manifests"].items()):
         raise ValueError("QA release changed after training")
     examples = load_split(data / "holdout", "holdout") if holdout else load_overfit(data)

@@ -11,6 +11,7 @@ from PIL import Image, ImageOps
 
 from lavis.models.streamready.backbone_qwen3_5 import CLIP_MEAN, CLIP_STD, Qwen35Backbone
 from .answer import AnswerDecoder, StreamingAnswerSession
+from .video_window import source_window
 from .index import EventIndex
 from .qformer import EventQFormers
 from .retrieve import QuestionSession, QwenRelevance
@@ -46,8 +47,12 @@ def observe_until(index, backbone, reader, pts, duration, t):
 
 
 def index_source(video, model_path):
-    stat = video.stat()
-    return [str(video), stat.st_size, stat.st_mtime_ns, str(model_path.resolve()), "qwen-pad256-1fps-v1"]
+    path, start, end = source_window(video)
+    stat = path.stat()
+    identity = [str(path), stat.st_size, stat.st_mtime_ns, str(model_path.resolve()), "qwen-pad256-1fps-v1"]
+    if end is not None:
+        identity.extend(["inclusive-source-window-v1", start, end])
+    return identity
 
 
 def main():

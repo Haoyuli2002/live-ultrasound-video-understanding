@@ -44,7 +44,7 @@ class ScriptedModel:
 def task(tid, q, query, answer):
     return dict(task_id=tid, video_id='v', question=q, qa_type='event_notification',
                 response_group='immediate' if query == answer else 'delayed', query_time=query,
-                answer_time=answer, reference_answer='ref')
+                answer_time=answer, answer_window=[answer, answer + 3], reference_answer='ref')
 
 
 def samples_for(x):
@@ -133,6 +133,34 @@ class TestReplay(unittest.TestCase):
         keys = [(c['task_id'], c['mode'], c['current_time']) for c in logged]
         self.assertEqual(len(keys), len(set(keys)))
         self.assertTrue(all(max(c['frame_pts']) <= c['current_time'] for c in logged))
+
+    def test_replay_protocol(self):
+        tasks = [task('on', 'q_on', 2, 4), task('early', 'q_early', 2, 6), task('late', 'q_late', 2, 3),
+                 task('never', 'q_never', 2, 5)]
+        ready = dict(q_on=4, q_early=3, q_late=8, q_never=99)
+        model = ScriptedModel(ready)
+        with tempfile.TemporaryDirectory() as d:
+            args = SimpleNamespace(frames=64, recent=4, batch_size=3, max_new_tokens=8, protocol='replay')
+            cache = {}
+            runner = run.Runner(model, args, Path(d) / 'calls.jsonl', cache)
+            first, last = run.evaluate(runner, {'v': FakeSource(20.0)}, tasks, [], 30, protocol='replay')
+            rows = run.replay_rows(tasks, cache, first, last, set(), 'fake', {'v': 20.0})
+            summary = run.summarize(rows, [], cache, args, 'fake')
+            runner.close()
+        r = {x['task_id']: x for x in rows}
+        # Windows are [answer_time, answer_time + 3]: q_late answers at 8 > 6.
+        self.assertEqual({k: v['timing'] for k, v in r.items()},
+                         dict(on='on_time', early='early', late='late', never='never'))
+        self.assertEqual(run.window_timing(7, [4, 7]), 'on_time')
+        self.assertEqual(run.window_timing(8, [4, 7]), 'late')
+        self.assertEqual(run.window_timing(3, [4, 7]), 'early')
+        self.assertEqual(r['early']['graded_answer'], 'forced answer for q_early at 6')
+        self.assertEqual(r['late']['graded_answer_source'], 'natural')
+        self.assertIsNone(r['never']['graded_answer'])
+        # Only replay decides + one forced call for the early task; no query_time forced calls.
+        self.assertEqual({k for k in cache if k[1] == 'forced'}, {('early', 'forced', 6.0)})
+        self.assertEqual(max(t for (tid, m, t) in cache if tid == 'late'), 8.0)  # stops at first answer
+        self.assertEqual(summary['early_forced'], 1)
 
     def test_prompt_has_timestamps_and_budget(self):
         rows, _, model, _ = self._run([task('a', 'q_a', 150, 150)], dict(q_a=0), duration=200.0)
