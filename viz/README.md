@@ -16,9 +16,9 @@ explicit empty Stage 1 state while retaining their original Stage 1 rating.
 New catalogue text is shown in its source language; existing Chinese display
 translations for the older demo examples remain available.
 
-`scripts/build_video_library.py` builds `viz/video_library.json` from the
+`archive/legacy_pipeline/scripts/build_video_library.py` builds `viz/video_library.json` from the
 unchanged video labels and local source snapshots in
-`viz/data/library_sources/`. `scripts/viz_demo.sh` rebuilds both demo catalogs.
+`viz/data/library_sources/`. `archive/legacy_pipeline/scripts/viz_demo.sh` rebuilds both demo catalogs.
 The label and source snapshots are ignored by Git like the other demo data;
 when moving the checkout, copy them into `viz/data/` before rebuilding. You can
 point the label builder at another file with `VIDEO_LABELS=/path/to/video_labels.json`.
@@ -47,11 +47,11 @@ frequency; the numeric windows remain the exact label boundaries.
 
 ```bash
 # From repo root, use the ultrasound environment or the local virtualenv.
-PYTHON=.venv/bin/python bash scripts/viz_demo.sh
+PYTHON=.venv/bin/python bash archive/legacy_pipeline/scripts/viz_demo.sh
 # Another port:
-PORT=8080 PYTHON=.venv/bin/python bash scripts/viz_demo.sh
+PORT=8080 PYTHON=.venv/bin/python bash archive/legacy_pipeline/scripts/viz_demo.sh
 # Rebuild only:
-SERVE=0 PYTHON=.venv/bin/python bash scripts/viz_demo.sh
+SERVE=0 PYTHON=.venv/bin/python bash archive/legacy_pipeline/scripts/viz_demo.sh
 ```
 
 If the existing server is already running on 8000, rebuild only and reload.
@@ -67,7 +67,7 @@ both are ignored by Git. Transfer these source files separately when moving
 the demo to a different checkout, or update the config to point at existing
 cluster files. Source SHA256 hashes are available in each stage's details.
 
-The former `stage1.visualize_conditions` and `scripts/viz_eval.sh` produce the
+The former `stage1.visualize_conditions` and `archive/legacy_pipeline/scripts/viz_eval.sh` produce the
 legacy single-video `viz/data.json`; they are not the multi-stage entry point.
 That old file is retained, but the current page reads `viz/catalog.json`.
 

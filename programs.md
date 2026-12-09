@@ -2039,3 +2039,37 @@ User asked to push the current workspace in stages: ultrasound work to `main`, g
 - Change `benchmark-rules-and-judges`: streaming ultrasound benchmark rules (`docs/BENCHMARK_RULES_{en,zh}.md`: organ-check track, MCQ companions, replay cutoff, per-item video ranges and the API quality check), QA progress record (`progress/benchmark_qa_progress_20261204.md`, last updated 2026-12-07 and behind the current 481-item main set), and the judge scripts `scripts/judge_text_answers.py`, `scripts/judge_video_answers.py`, `scripts/qa_quality_check.py`. Benchmark data and its tools stay on scratch under `cluster_data/benchmark_sbs/`. Checks: `py_compile`; `qa_quality_check.py` ran live on wsxXpEBzG6s (12 items, 0 failed). The API quality check is on hold by user decision.
 - Change `event-retrieval-bench-replay-and-baselines`: Event Retrieval replay on the benchmark (`event_retrieval/bench_replay.py`, `organ_check_replay.py`), source-window clips (`video_window.py`), scratch namespaces for the ultrasound and general-video experiments (`workspaces.py`), parallel CPU preparation in `train.py`, offline baseline updates and the Streamo-3B online baseline (`online_baseline/streamo_run.py`), plus `docs/online_VLM.md`. `event_retrieval/train.py` keeps a `general_video` switch used by the general-video branch; the ultrasound entry points are unchanged in behaviour apart from path checks. Checks: the 43 unit tests listed above.
 - Change `general-video-code` (branch `general-video`, not on `main`): `general_video/` — OneStreamer manifest preparation and WAIT/ANSWER conversion, OVO-Bench and ProReady runners, segmentation evaluation, the general-video training entry point and its README. Built on top of the three `main` commits above. Checks: `py_compile` only; no general-video run was started for this commit. The working copy on `main` keeps `general_video/` as untracked files.
+- 2026-12-09 — mWaveK-ajn0 定稿：子 agent 按 Codex 意见处理完毕。
+  - 删除曲线回忆题（原 Q16），原因是墙上平板到 77 秒仍有卡尺标出曲线。
+  - Q06、Q10、Q13 判对窗收到手势之前。
+  - Q02 改题干。
+  - 选择题大部分重写。
+  - 最终 16 道开放题、14 道选择题。
+  - 已重新合并（备份 qa/*.bak_pre_mwa_final）。
+- 2026-12-09 — 用户决定：organ_check 范围下限从 30 秒降到 10 秒（仍需 ≥2 个干净发现，提问时已在画面上的初始切面可算第一个）。已同步 BENCHMARK_RULES en/zh 第 8.1、8.6 节、organ_check_pilot.py、OC_BRIEF.md；通知正在做的 8zs、r8e 子 agent，wsx 按新规则重做。
+- 2026-12-09 — XgWN-ACbHPE organ_check 按 10 秒下限复查：没有新增任务（122–144 秒属同一器官段且已被标签点名，153–154 秒太短）；codex_prompt.md 第 7 条加了一句请 Codex 核对这条拒绝理由。
+- 2026-12-10 — organ_check：r8egrNqH2YU 出 2 题（颈动脉长轴 142–201 秒 3 个发现；椎动脉 510–582 秒 4 个发现）；开始 sIYPHKlFcwY。
+- 2026-12-10 — wsxXpEBzG6s organ_check 按 10 秒规则重做：出 1 题（前胸壁，8–18 秒，2 个发现），codex_prompt 已重写。
+- 2026-12-10 — organ_check：8zsVpzMDNg0 出 2 题（上臂桡神经区 28–116 秒 3 个发现；肘部 434–505 秒 2 个发现）；r8e、8zs 的 Codex prompt 交给用户；开始 3ILSwhP0oGE。
+- 2026-12-10 — 用户决定：organ_check 按连续扫查段出题，不再按器官；连续 5 秒以上画面不是该器官即为扫查结束，总结后停止监控。已改 BENCHMARK_RULES en/zh §8.1、§8.2（结束条件 1）、OC_BRIEF.md、记忆；通知各 OC 子 agent 补看按器官拒掉的段。
+- 2026-12-10 — XgWN-ACbHPE organ_check 按连续扫查段规则复查：结论不变，仍 1 题（43–144 秒是同一连续扫查段）；只改了拒绝理由措辞和 codex_prompt 第 7 条。
+- 2026-12-10 — wsxXpEBzG6s organ_check 按连续扫查段规则复查：结论不变，仍 1 题；全片 7–72 秒为同一扫查段（57–58 秒探头提起只有 2 秒）。codex_prompt 第 7 条已改。
+- 2026-12-10 — 8zsVpzMDNg0 organ_check 按连续扫查段复查：oc_02 起点前移到 418 秒（418–505 秒为同一肘后段），原 F1 435 作废，改为 F1 418（开场画面）+ F2 452；oc_01 不变；共 2 题 4 个发现；被拒段改为 seg_159_417。
+- 2026-12-10 — r8egrNqH2YU organ_check 按连续扫查段重做：仍 2 题（颈动脉 70–497、椎动脉 510–662 各为一段）；冻结 >5 秒按不拆段处理，交 Codex 判断。sIYPHKlFcwY organ_check 出 1 题（锁骨上臂丛 135–195 秒，3 个发现）。开始 axb43FislWo。
+- 2026-12-10 — 3ILSwhP0oGE organ_check 出 2 题（髋前 34–82 秒、股直肌区 225–280 秒，各 2 个发现）；开始 Sk28k_od8fk。
+- 2026-12-10 — jaOdUB2OPkM 按 Codex 唯一一轮意见定稿：删 Q14，Q05 改为 qt 83 长期比较，Q13 t_appear 102/t_ready 103；14 开放 / 11 选择；重新合并（rank 58）。kR_SY3E8rPE 完整 Codex 意见（两段拼合）转给作者 agent。
+- 2026-12-10 — Xc5l6AO1C5U 按 Codex 唯一一轮意见定稿：删 Q08（黄圈泄露），Q16 题干改为只问次数（MC 题干与开放题一致）；19 开放 / 16 选择；重新合并（rank 59）。
+
+## 2026-12-10 — Repository cleanup for the two active lines (commit preparation)
+
+User asked to clean up the repository: the main line is the streaming ultrasound benchmark plus the Event Retrieval model (Long / Short Q-Former), the second line is general video. No training submitted; no files under `cluster_data/`, `results/` or `logs/` were touched. Jobs 5999437 (running, `offline_baseline`) and 6001009 (pending, general video) use only code that stays in place.
+
+- Change `archive-legacy-pipeline`:
+  - Moved to `archive/legacy_pipeline/`, keeping their relative layout: `stage1/`, `stage2/`, `stage3/`, `pretrain/`, `QA/`, `src/`, `notebooks/`, `data_stats/`, `UltrasoundCrawler_KeyCode_20260323_v2/`, and from `scripts/` the old pipeline, audit and GPU helpers, their tests, `data/` and `slurm/`. `_env_loader.py` is copied there as well. The former root README (en/zh) is now the README of that directory.
+  - Kept in place because current code imports them: `endtoend/`, `StreamReady/`. Kept: `demo/`, `viz/` and the demo builders in `scripts/`. The Stage 1 visualizer builder (`build_demo.py`, `viz_demo.sh`, `viz_eval.sh`) moved with the pipeline, so `viz/`'s Stage 1 catalogs can only be rebuilt from `archive/legacy_pipeline/`.
+  - Moved to `docs/archive/`: StreamReady reproduction status and dataset notes, the previous `WORKSPACE.md`.
+  - Rewritten for the two lines: `README.md`, `README_zh.md`, `CLAUDE.md`, `docs/WORKSPACE.md`.
+  - Removed from Git: `livcecc.pdf` (kept locally as `Papers/livecc.pdf`), the empty `livecc` gitlink, `transcripts/audio/8V649L5Q368.wav` (file kept locally, directory already ignored).
+  - `.gitignore`: generated outputs under the archived pipeline, `/work/`, `/ultraClip`.
+  - Checks: the 43 unit tests (`event_retrieval.test_train`, `test_parallel_replay`, `test_holdout_replay`, `test_stream`, `offline_baseline.test_run`, `online_baseline.test_online`) pass after the move; `py_compile` on `scripts/` and `general_video/`; no import from the remaining code into the moved directories. The archived pipeline itself was not run from its new location; one archived file imports `endtoend.acceleration` and needs the repository root on `PYTHONPATH`. Links inside archived documents were not rewritten.
+  - Uncommitted on purpose: edits to `docs/BENCHMARK_RULES_{en,zh}.md` made by the QA authoring session.
