@@ -13,3 +13,7 @@
 | [TRAINING_RESULTS_5963544_5958344_zh.md](TRAINING_RESULTS_5963544_5958344_zh.md) | 2026-11-27 两个训练作业的结果，已并入 progress/ |
 | [VIDEO_QA_TO_WAIT_ANSWER_zh.md](VIDEO_QA_TO_WAIT_ANSWER_zh.md) | 用通用视频 QA 数据集构建 WAIT/ANSWER 样本；MICCAI 暂不做通用 benchmark |
 | [workspace_cleanup_20261122.json](workspace_cleanup_20261122.json) | 2026-11-22 工作区清理记录 |
+| [STREAMREADY_REPRODUCTION_STATUS_20261124.md](STREAMREADY_REPRODUCTION_STATUS_20261124.md)、[streamready_status_20261124/](streamready_status_20261124/)、[STREAMREADY_DATASETS_zh.md](STREAMREADY_DATASETS_zh.md) | StreamReady 复现状态与数据集说明（2026-11-24）；2026-12-10 移入 |
+| [WORKSPACE_20261122.md](WORKSPACE_20261122.md) | 旧的工作区说明（Stage1/2/3 入口、2026-11 的两次整理记录）；2026-12-10 移入 |
+
+旧流程的代码（Stage1/2/3、pretrain、旧 QA 生成、爬虫、Slurm 脚本）在 [`archive/legacy_pipeline/`](../../archive/legacy_pipeline/README.md)。本目录中的文档引用这些代码时，路径都相对那个目录。

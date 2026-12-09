@@ -24,7 +24,7 @@ python -m endtoend.prepare \
   --run-dir cluster_data/experiments/streamready/overfit_3v_NEW_RUN
 ```
 
-For legacy QA use `--source stage3/releases/visual_asr_20261112` and
+For legacy QA use `--source archive/legacy_pipeline/stage3/releases/visual_asr_20261112` and
 `--video-map results/streamready_e2e_setup/legacy_video_map.json`. The latter
 rebases the old Mac media paths onto the server's original train videos.
 The preparer auto-detects `train.jsonl`; `--samples-name` overrides detection.
