@@ -6,6 +6,7 @@
 |---|---|
 | [EVENT_RETRIEVAL_QA_V3_OVERFIT_zh.md](EVENT_RETRIEVAL_QA_V3_OVERFIT_zh.md) | 模型结构、QA v3 与十视频 overfit 结果（2026-11-27） |
 | [holdout_evaluation_progress_20261129.md](holdout_evaluation_progress_20261129.md) | holdout 评测进展：已训练模型与 offline/online 基线的对比、评测协议、语义评分与待办（2026-11-29） |
+| [benchmark_qa_progress_20261204.md](benchmark_qa_progress_20261204.md) | 流式超声 Benchmark QA 构建进展：43/43 个视频已处理（保留 26、跳过 17；新爬取 10 个已全部处理），主集 282 道 QA，题型分布与待处理清单（2026-12-04 起，更新于 2026-12-07） |
 
 相关文件（不在本目录）：
 

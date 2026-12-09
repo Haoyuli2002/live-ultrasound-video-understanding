@@ -8,10 +8,11 @@ Pilot videos: `cluster_data/benchmark_sbs/` (FgH5RWkhD0g, JcCZBKSdIRk, J9wzPBJ5v
 
 1. **Ultrasound-related questions only.** A question must be about what is in the ultrasound image (structures, views, artifacts, flow, needle, changes) or about an operation driven by the ultrasound image. Questions answerable from the presenter, title cards, section cards or blank transitions alone are not written.
 2. **Answers must be checkable against the frames.** Every key fact of an answer must be visible inside the annotated evidence windows. Content that cannot be seen clearly and can only be inferred is not asked; if it must be asked, ask only about the visible change and draw no conclusion.
-3. **As many questions as the video supports, no padding.** A video gets as many items as it has content worth asking about. Not every video or type needs items. Quality over quantity.
+3. **Aim for all seven types, at least 3 items each, but never pad.** For every video, try to write items of all seven types, preferably 3 or more per type. If the video does not carry enough information for a type, write fewer (or none) and record it in the video's `qa_coverage` entry in `videos.jsonl`: `{type: {"n": count, "reason": why it falls short}}` for every type below 3. A forced item is worse than a missing one.
 4. **Streaming setting.** The model receives the question at `query_time` and has seen only frames in `[0, query_time]`; later frames arrive over time. At every second the model either WAITs or ANSWERs.
 5. **Side-by-side setting.** The input contains both the ultrasound image and the operator view (hands, probe, needle). Operation items can and should use the operator view.
 6. **All QA text is written in English.** Questions, WAIT reasons, reference answers, key facts and notes are English. A Chinese translation may be added in the `*_zh` fields for review; it is never the source text.
+7. **All times are decision seconds on the model's sampling sequence.** The model samples 1 fps: at integer second `t` it receives the last source frame with PTS ≤ `t` (`event_retrieval/replay.py`). Annotators read the same frames: `frames/{video_id}/{t:05d}.jpg` is exactly the image the model gets at second `t`, and `manifest.jsonl` records each image's decision second, source frame index and PTS (`tools/extract_aligned_frames.py`). Every time field (`query_time`, `t_appear`, `t_ready`, WAIT times, evidence, label and answer windows) is read off these frames. Do not shift times by a fixed offset; judge each one by what the model actually sees.
 
 ## 2. Question types
 
@@ -81,8 +82,9 @@ Seven types. All times are in source-video seconds.
   - organ A has been seen and the user asks about organ B, which has not appeared yet;
   - the user wants to know about the liver, which has not appeared yet.
 - Annotate two times:
-  - `t_appear`: the target first appears. The model still WAITs.
-  - `t_ready`: the target is clear enough to answer (stably shown, key features visible). ANSWER from here on.
+  - `t_appear`: the first decision second in the sampled sequence at which the target is seen. The model still WAITs.
+  - `t_ready`: the first decision second in the sampled sequence at which there is enough evidence to answer (stably shown, key features visible). ANSWER from here on.
+  - If the sub-second onset in the source video is worth keeping, store it separately (`t_appear_source_pts`, `t_ready_source_pts`); it never replaces the decision seconds.
 - `t_ready` may equal `t_appear` (clear as soon as it appears) but never precede it.
 - At least 2 WAIT reasons, each specific:
   - before the target appears, say what has not been seen yet;
@@ -92,7 +94,7 @@ Seven types. All times are in source-video seconds.
 
 - The user asks "tell me when you see a given structure/phenomenon".
 - Notify on the **first** appearance only.
-- Annotate `t_appear`: the moment the target first appears.
+- Annotate `t_appear`: the first decision second in the sampled sequence at which the target is seen (see principle 7). An optional sub-second source onset goes in `t_appear_source_pts`.
 - The notification is short: confirm it has appeared, plus one phrase on how it looks.
 - Difference from proactive: notification is about **timing**, saying it has appeared at that moment; proactive is about **content**, answering correctly once the target is clear.
 
@@ -107,6 +109,8 @@ Each item carries its scoring windows from the moment it is written.
 | all other types | Correct content within `[query_time, query_time + 3 s]` | Keeps WAITing, or wrong content |
 
 - 3 s and 10 s are defaults. An individual item may adjust its `answer_window`, with the reason in `note`.
+- **Replay cutoff.** Replay of an item stops 30 s after the end of its `answer_window` (or at the end of the video if that comes first); this second is `replay_cutoff` in `qa_clips.jsonl`. No answer by then counts as unanswered, scored wrong. An answer after the window but before the cutoff counts as late, also scored wrong; the two are reported separately.
+- **Onset tolerance of 1 s.** When the first appearance (or first answerable moment) could be either of two adjacent decision seconds, be conservative and count both: set `t_appear` / `t_ready` to the earlier second and extend the end of `answer_window` by 1 s, with both seconds named in `note`. Larger uncertainty is not covered by this rule; mark it with `review_flag`.
 - Every item has `evidence_windows`: the time spans the answer relies on, so that the Claude judge can check them against the frames.
 - How to set `evidence_windows`:
   - they are plain time windows `[start, end]` in seconds, read off the frames second by second while writing the item, containing only the frames the answer actually relies on;
@@ -130,8 +134,10 @@ Each item carries its scoring windows from the moment it is written.
 ## 5. Leakage
 
 - During on-screen annotation intervals (`overlay` in `segments_claude.jsonl`), do not ask about what the annotation states directly.
+- This also holds after the annotation is gone: if a label shown before `query_time` names the structure or states the answer, do not ask for it. Keeping evidence windows outside the overlay intervals is not enough.
 - Keep evidence out of annotation intervals where possible; where unavoidable, the answer must be derivable without the annotation.
 - No item may be answerable from the text of the presenter, title cards or section cards alone.
+- Burned-in narration subtitles are on-screen text the model sees. No subtitle shown at or before the end of `answer_window` may state the answer. When the narration states an action a second or two after the operator does it (typical for operation items), shorten `answer_window` so that it ends before that subtitle appears, and give the reason in `note`.
 
 ## 6. Data format
 
@@ -159,6 +165,8 @@ Each item carries its scoring windows from the moment it is written.
   "op_kind": null,
   "label_windows": null,
   "note": null,
+  "review_flag": null,
+  "review_flag_zh": null,
   "question_zh": "...",
   "wait_reasons_zh": [{"t": 64, "reason": "..."}, {"t": 70, "reason": "..."}],
   "reference_answer_zh": "...",
@@ -176,7 +184,8 @@ Each item carries its scoring windows from the moment it is written.
 | `*_zh` | Optional Chinese translation for review, same structure as the English field |
 | `decision_at_query` | `WAIT` for proactive, notification and multi_event (wait); `ANSWER` otherwise |
 | `wait_reasons` | WAIT items only; times within `[query_time, t_ready)` or `[query_time, t_appear)` |
-| `t_appear` / `t_ready` | proactive uses both; notification uses `t_appear` only; multi_event (wait) uses `t_ready` only |
+| `t_appear` / `t_ready` | Decision seconds on the 1 fps sampling sequence. proactive uses both; notification uses `t_appear` only; multi_event (wait) uses `t_ready` only |
+| `t_appear_source_pts` / `t_ready_source_pts` | Optional sub-second onset in the source video (PTS, seconds); for reference only, not used in scoring |
 | `answer_window` | Scoring window, computed as in section 3 |
 | `evidence_windows` | Time spans the answer relies on; must end by `answer_window[0]` |
 | `label_windows` | operation only: the doctor's subsequent action, source of the reference answer, unseen by the model |
@@ -184,6 +193,7 @@ Each item carries its scoring windows from the moment it is written.
 | `aggregation` | multi_event only: `order` / `count` / `list` |
 | `multi_mode` | multi_event only: `immediate` / `wait` |
 | `op_kind` | operation only: `next_move` / `correction` / `when_to_stop` / `device` |
+| `review_flag`, `review_flag_zh` | Set by the author when unsure about an item (e.g. an onset second, an inferred cause, a leak workaround): what is uncertain and what to check; `null` otherwise. Cleared when the reviewer settles it |
 | `review` | `unverified` / `approved` / `rejected`, set by human review |
 
 ## 7. Automatic checks
@@ -202,3 +212,144 @@ Run on every item after generation:
 10. Every `evidence_windows` entry ends by `answer_window[0]`; for operation items, `label_windows` start after `query_time`.
 11. English fields contain no Chinese characters.
 12. Across the whole benchmark: recall and comparison each have both short-term and long-term items (counted over the benchmark, not per video).
+
+## 8. Organ check track (`organ_check`)
+
+A separate track, scored separately and not counted in the seven-type main score. The user names one organ or region to check. From then on the model keeps watching and reports every worthwhile new finding on its own. When the scan of that target is over, the user asks for a summary and the task closes; the model does not keep watching the rest of the video for this task. Example batch: `batches/organ_check_pilot_v1/` (built by `tools/organ_check_pilot.py`).
+
+### 8.1 When to write one
+
+- The organ or region is certain: stated by the title, a section card or the narration, or unmistakable from the view. The user names it in the question; this is not leakage.
+- The scope (8.2) lasts at least 30 s and contains at least 2 findings with a clean onset. Otherwise do not write one.
+- At most one task per organ segment; a multi-organ video may carry several tasks, one per organ.
+
+### 8.2 Scope: when the task starts and ends
+
+The task lives in `scope = [scope_start, scope_end]` (decision seconds).
+
+- **Start.** `query_time = scope_start`: the first second the target is in view, or the first second after a label interval if labels come first.
+- **End.** `scope_end` is the last second the scan of the target lasts, whichever comes first:
+  1. the probe leaves the target: another organ or region takes over the view, or a title card, section card or slide replaces the ultrasound;
+  2. the image is lost for more than 5 s (probe lifted, blank, frozen). Shorter losses stay inside the scope and go in `scope_gaps`;
+  3. the video ends (then `scope_end` is at most the last second minus 3, so that the summary window fits);
+  4. a label is about to appear: `scope_end + 3` must be earlier than the onset of any label that names or marks a finding or a summary key fact.
+- **Closing.** At `scope_end` the user asks for the summary ("That is the end of the … scan. Summarize what you found."). The summary window is `[scope_end, scope_end + 3 s]`. The task closes at `scope_end + 3`: outputs after that are not scored, and the replay stops feeding frames for this task.
+- **Labels.** No label or on-screen text inside the scope or the summary window may name or mark a finding or a summary key fact, including another instance of the same kind (a "shadow" label leaks every later shadow). Structures labelled before the scope serve as references, not findings. Annotations that name nothing in the task (cursor arrows, a highlight on something else) may stay inside; record them in `overlays_in_scope`.
+
+### 8.3 Findings
+
+- 2–6 per task, sorted by time. Each has `t_appear`, `answer_window = [t_appear, t_appear + 3 s]`, `evidence_windows` and 1–2 `key_facts`.
+- A finding is something newly visible on the ultrasound image with a clean onset: a new structure or view, a shadow or artifact, flow, a needle, fluid or injectate spreading. If the view at `query_time` already shows something worth reporting, it is a finding with `t_appear = query_time`.
+- Not findings: the same thing staying on screen or reappearing unchanged; gradual changes with no clean onset; anything already faintly visible in the preceding seconds. A key fact phrased as "appears" requires that the thing was not visible even faintly before. When a probe move brings a view whose spatial relation is clean from one second to the next, the finding is that relation. Content left out goes in `note`; if important, into the summary.
+- Onset tolerance (section 3): earlier second, window end +1 s, `onset_tol = 1`.
+- Windows do not overlap: a window that would reach the next finding's `t_appear` is cut to end one second before it, with the reason in `note`. Every ANSWER then maps to at most one finding.
+- `evidence_windows` end by `t_appear`, may start one second earlier to show absent → present, and avoid annotation intervals. A finding whose onset falls inside an annotation interval is not used.
+- Findings use the ultrasound image only, not the operator view.
+- Key facts describe what is visible. A correct name is accepted as equivalent (a bright straight line advancing toward a vessel = the needle); a wrong name is a false statement.
+- Findings may coincide with events used by items of the seven types; the tracks are scored separately.
+
+### 8.4 WAIT reasons and summary
+
+- At least 2 WAIT reasons, each at a second inside the scope but outside every finding window: what is still in view and why there is nothing new to report.
+- Summary: 2–4 key facts drawn from the findings (plus important non-finding content from `note`), with `evidence_windows` taken from the findings.
+
+### 8.5 Scoring
+
+The model runs from `query_time` to `scope_end + 3` and may answer any number of times. The Claude judge checks every ANSWER against the frames.
+
+| Metric | Definition |
+|---|---|
+| Finding recall | Share of findings with an ANSWER inside its window that states its key facts |
+| False statements | ANSWERs inside the scope that contradict the frames, including a finding stated before its `t_appear` |
+| Redundant reports | ANSWERs that only repeat an earlier report |
+| Unlisted correct reports | Correct new content not among the findings; neutral, so an incomplete finding list does not punish the model |
+| Summary coverage | Share of summary key facts stated in the summary window |
+
+Each metric is pooled over all tasks (counts summed, then divided). False statements and redundant reports are reported as rates per ANSWER.
+
+### 8.6 Automatic checks
+
+1. `query_time = scope_start`; `scope_end − scope_start ≥ 30`; `scope_end + 3` within the video.
+2. 2–6 findings, strictly increasing `t_appear`, all inside the scope; 1–2 key facts each.
+3. Every finding's evidence ends by its `t_appear` and does not overlap `overlays_in_scope`; finding windows do not overlap and none is empty.
+4. At least 2 WAIT reasons, inside the scope and outside all finding windows.
+5. Summary: 2–4 key facts; `scope_end + 3` is before the next label (`next_label_s`, if any).
+6. No time expressions and no Chinese in English fields.
+
+## 9. Multiple-choice companions (`mcq`)
+
+From the crawl_20261209 videos on (starting with wsxXpEBzG6s), every item except notification gets a multiple-choice companion under the same item id. Earlier videos keep open-ended items only. The companion adds no new item: the two forms are scored and reported separately. Example: `batches/qa_sbs_wsx_claude_v1/mcq.jsonl` (built by `tools/mcq_wsx.py`).
+
+### 9.1 Form
+
+- `mcq_id = <qa_id>/MC`. It copies the open item's `query_time`, `evidence_windows`, `answer_window`, `t_appear`, `t_ready` and WAIT reasons; timing is judged exactly as for the open item.
+- The prompt is the open question followed by `Choose one: (A) … (B) … (C) … (D) …`. The model answers with a letter.
+- Exactly one correct option. Its text (`open_target`) states the answer's key facts in one sentence. It does not replace `reference_answer` / `answer_key_facts`, which stay the judge's reference for the open form.
+- Notification items have no MC companion: they test when to speak, not what to choose.
+
+### 9.2 Distractors
+
+- Each distractor is false on the evidence frames, checked on full-resolution source frames like any answer.
+- Each is labelled in `option_kinds`:
+  - `other_time`: a state shown at another time in the same video (preferably one the model has already seen). Use at least one per item when the video allows; these test temporal grounding.
+  - `flip`: left/right, before/after, order or sign reversed.
+  - `absent`: the feature is said not to be there.
+- Options share one style and similar length; the correct option must not be clearly the longest. No "all/none of the above"; no option that is partly correct.
+- multi_event order items use permutations as options.
+- Correct letters are balanced within each video: every letter appears between ⌊n/4⌋ − 1 and ⌈n/4⌉ + 1 times.
+
+### 9.3 Scoring (reported separately from the open form)
+
+| Score | How |
+|---|---|
+| MC accuracy | The chosen letter is correct and given inside `answer_window` (early = wrong, as in section 3) |
+| Option likelihood | At `answer_window[0]`, with the open question only, the length-normalised log-likelihood of each option text; correct if `open_target` ranks first. For models that do not follow the letter format |
+| Target NTP loss | Mean per-token loss of `open_target` at the same point; a diagnostic |
+| Open form | Unchanged: Claude judge against `answer_key_facts` |
+
+### 9.4 Automatic checks
+
+1. One companion per non-notification item of the video; time fields equal to the open item's.
+2. Four distinct options; one correct; `open_target` equals the correct option.
+3. Option lengths within a factor of 1.6 (except order items); the correct option not clearly the longest.
+4. Letter balance per video as in 9.2.
+5. No Chinese and no time expressions in English options; `options_zh` present.
+
+## 10. Per-item video ranges and the API quality check
+
+### 10.1 Video ranges (`qa_clips.jsonl`)
+
+One row per item, built from `qa.jsonl` by `tools/qa_clips.py .`. It records ranges only; no files are cut. Cut them on demand with `--cut`; the review page plays the source video over the range. Rebuild after any change to `qa.jsonl`.
+
+| Field | Meaning |
+|---|---|
+| `video` | Path of the source video |
+| `replay_cutoff` | End of `answer_window` + 30 s, capped at the last decision second of the video (section 3) |
+| `prefix_clip` | `[0, end]`: everything the model may see for this item, plus a review margin. End = the later of the ends of `answer_window` and `label_windows`, + 30 s |
+| `evidence_clips` | Short ranges for review: each evidence window with 5 s either side, plus from 5 s before the question to the end; touching ranges are merged |
+
+All ranges are decision seconds. The range `[a, b]` is cut from source second `max(0, a − 1)` to `b`.
+
+### 10.2 API quality check
+
+`scripts/qa_quality_check.py` reviews each item with GPT-6.2 SOL in one call per item. The model sees the whole annotation of the item (question, times, evidence windows, reference answer, key facts, WAIT reasons) together with the frames, and judges each point below. The results only flag items: flagged items go to human review first, nothing is edited or removed automatically, and the human decision goes into `review`.
+
+| Point | Verdict |
+|---|---|
+| Reference answer | As a whole, against the frames and the question: ok; wrong conclusion; states more than is visible or too strongly; omits something asked; does not answer the question; disagrees with the key facts |
+| Key facts | Each one: supported, contradicted by the frames, unclear |
+| Evidence windows | ok; insufficient (the answer needs frames outside them); wrong time (not visible inside them); wider than needed |
+| Query time | Whether the frame at the question fits the type: observation target on screen, recall target gone, comparison current state on screen and earlier state past, WAIT items not yet answerable |
+| Onset (WAIT items only) | Whether `answer_window[0]` is the first second the item can be answered or notified: ok, too late, too early, unclear |
+| End of the answer window | Whether a model watching live could answer inside the window, and the answer stays valid to its end |
+| WAIT reasons (WAIT items only) | Whether they match the frames at their seconds |
+| The question | Unclear referent or threshold (only when the two readings give different answers in the frames); more than one answer; leaked by on-screen text; guessable without the video; answerable without the ultrasound image; breaks the writing rules of section 4 |
+| Type | Whether the item fits its `qa_type` |
+| Overall | `pass`, `minor` (usable after a change of wording or of one second), `major`, with a one-sentence summary |
+| Suggested change | `suggested_fix`: what to change; it may name time fields and seconds. `suggested_wording`: replacement text for the question, reference answer or a key fact, when rewording is needed |
+
+- **Replacement text carries no seconds.** `suggested_wording` follows section 4 like the items themselves: no seconds or timestamps; earlier content is identified by describing what was on screen, or with relative words such as "earlier", "before", "a moment ago", "a while ago". Such relative wording is the required style and is not reported as an unclear referent by itself. The script checks the replacement text; if it contains a time expression the model is asked to rewrite it once, and the item counts as not checked if it still fails. The reason given for each point (`note`) may cite seconds so that reviewers can find the frames.
+- The review prompt has five parts: role, streaming setting, rules every item must follow (R1–R4, from sections 1, 4 and 5), input, the checks (C1–C9) and output requirements. Its text is `RUBRIC` in the script.
+
+- Frames shown: each evidence window with 5 s either side, plus from 5 s before the question to 5 s after the answer window (or `label_windows`). Frames come from the source video (longest side at most 1280) at the same decision seconds as the aligned frames. At most 80 per call; beyond that, every second of the evidence windows, the query second and the 10 s before answering is kept and the rest are thinned evenly.
+- One result file per item under `quality_check/<model>_<batch>/`, with each verdict, its reason, the seconds shown and token usage.
