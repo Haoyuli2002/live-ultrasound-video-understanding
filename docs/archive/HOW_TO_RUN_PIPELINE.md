@@ -1,10 +1,10 @@
 # How to Run the Live Ultrasound Pipeline
 
-> 整合说明（2026-11-13）：本文保留早期设计和命令，包括结构化摘要、旧八卡训练及旧状态描述；它们不代表当前冻结数据和作业状态。当前入口以 [主仓库说明](WORKSPACE.md) 及其阶段文档为准。
+> 整合说明（2026-11-13）：本文保留早期设计和命令，包括结构化摘要、旧八卡训练及旧状态描述；它们不代表当前冻结数据和作业状态。当前入口以 [主仓库说明](../WORKSPACE.md) 及其阶段文档为准。
 
 > This document is the command cookbook for the pipeline. The authoritative
 > design and data semantics are defined in
-> `docs/live_ultrasound_reference_implementation_final_zh.md`.
+> `docs/archive/live_ultrasound_reference_implementation_final_zh.md`.
 >
 > The laptop checkout is for editing and CPU tests. Run model loading, CUDA
 > smoke tests, and training on the SSH cluster that contains the model weights;

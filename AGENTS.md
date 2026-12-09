@@ -22,6 +22,10 @@ The user requires `programs.md` at the repository root to be updated whenever a 
 
 Keep the event-based streaming QA architecture under `event_retrieval/` and its new training runs under the scratch experiment namespace `event_retrieval/`. Keep StreamReady reproduction code and runs in their existing namespaces. Attribute checkpoints, evaluation results and demo outputs to their respective architecture. Shared source videos and splits can be used for comparisons.
 
+## General video and ultrasound
+
+Run general-video Event Retrieval training and benchmarks through `general_video/`. Store general training datasets, benchmarks, experiment runs, indexes and scores under scratch `cluster_data/general_video/`, with runs in `experiments/event_retrieval/<run>/` beneath that root. Keep the existing ultrasound entries and scratch namespaces for ultrasound work. Both tracks can reuse model implementation and original pretrained weights. Report results with their dataset, domain and checkpoint. The root submission and commit log requirement applies to both tracks.
+
 ## Live training progress
 
 For future new or resumed training jobs, expose planned total optimizer updates, successfully completed updates, epoch progress, throughput and estimated remaining time in flushed logs and a machine-readable progress file. Count optimizer updates, not gradient-accumulation microbatches or the sum of per-rank steps. Restore the completed update offset on resume. Distinguish training, holdout and checkpoint phases; label ETA scope and show unknown until sufficient timing observations exist. Verify that the submitted frozen entry point includes this reporting. Do not restart or modify an already running frozen job solely to add progress logging.

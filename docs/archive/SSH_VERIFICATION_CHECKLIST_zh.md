@@ -1,10 +1,10 @@
 # SSH 验证清单（Stage 1 / 2 / 3）
 
-> 历史记录：下文保留 2026-10-20 的进展和命令，不代表当前数据、训练状态或默认入口。当前入口见 [主仓库说明](WORKSPACE.md)，Stage2 全量训练见 [FULL_TRAINING.md](../stage2/FULL_TRAINING.md)。请勿直接按旧作业编号取消或重提任务。
+> 历史记录：下文保留 2026-10-20 的进展和命令，不代表当前数据、训练状态或默认入口。当前入口见 [主仓库说明](../WORKSPACE.md)，Stage2 全量训练见 [FULL_TRAINING.md](../../stage2/FULL_TRAINING.md)。请勿直接按旧作业编号取消或重提任务。
 
 更新日期：2026-10-20。本文把需要在 **SSH 集群上实际核验**的事项整理成可勾选清单。原则一句话：**“代码已实现 ≠ SSH 上已验证”**。需要验证的本质有三类：①代码里有、但从未在真机跑过的链路；②数据与产物只有“代码能生成”、没人逐条核对过内容；③当前在跑作业的真实状态与吞吐瓶颈。
 
-配套文档：三阶段进展见 `docs/STAGE_1_2_3_PROGRESS_zh.md`，命令见 `docs/HOW_TO_RUN_PIPELINE.md`，设计见 `README_zh.md`。
+配套文档：三阶段进展见 `docs/archive/STAGE_1_2_3_PROGRESS_zh.md`，命令见 `docs/archive/HOW_TO_RUN_PIPELINE.md`，设计见 `README_zh.md`。
 
 约定：
 - `$REPO` = `/dss/dsshome1/04/ge75vid2/haoyu/live-ultrasound-video-understanding`

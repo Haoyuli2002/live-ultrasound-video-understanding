@@ -1,10 +1,10 @@
 # Stage 1、2、3 进展与验证清单
 
-> 历史记录：下文保留 2026-10-20 的进展和命令，不代表当前数据、训练状态或默认入口。当前入口见 [主仓库说明](WORKSPACE.md)，Stage2 全量训练见 [FULL_TRAINING.md](../stage2/FULL_TRAINING.md)。请勿直接按旧作业编号取消或重提任务。
+> 历史记录：下文保留 2026-10-20 的进展和命令，不代表当前数据、训练状态或默认入口。当前入口见 [主仓库说明](../WORKSPACE.md)，Stage2 全量训练见 [FULL_TRAINING.md](../../stage2/FULL_TRAINING.md)。请勿直接按旧作业编号取消或重提任务。
 
 更新日期：2026-10-20。本文记录三阶段主线的**项目目标、各阶段作用、代码进展、下一步工作和完成判据**。这里的“已实现”表示仓库中有对应代码并通过本地检查，不表示已经在 SSH 集群上完成训练或取得模型效果。远端数据文件、作业日志和 checkpoint 尚未在本次整理中逐一核验；任何“全量完成”结论都应以这些产物为准。
 
-三个阶段的主线 backbone 为 `Qwen/Qwen3.5-2B`。Stage 1 adapter 合并进 Stage 2 的基座；Stage 3 使用两个独立的 Stage 2 权重实例，一个冻结生成视觉记忆，一个训练可回答性与文本输出。Stage 2/3 的模型输入不含 ASR。详细设计见 `README_zh.md`，具体命令见 `docs/HOW_TO_RUN_PIPELINE.md`。
+三个阶段的主线 backbone 为 `Qwen/Qwen3.5-2B`。Stage 1 adapter 合并进 Stage 2 的基座；Stage 3 使用两个独立的 Stage 2 权重实例，一个冻结生成视觉记忆，一个训练可回答性与文本输出。Stage 2/3 的模型输入不含 ASR。详细设计见 `README_zh.md`，具体命令见 `docs/archive/HOW_TO_RUN_PIPELINE.md`。
 
 ## 项目要解决什么
 

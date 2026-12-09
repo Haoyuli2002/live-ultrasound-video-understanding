@@ -114,14 +114,14 @@ v2 的延迟触发时机更接近标注，答案文字的精确匹配率则下�
 
 跨时比较需要两个观察时刻。22 道比较题在第二段画面出现后才提问，当场即可回看比较；另外 2 道在第二段出现前提问，需要等待。事件通知的 14 道都以 WAIT 开始，13 道随后触发，1 道在已审核区间没有触发。因此两类合计 38 道，其中 16 道提问时 WAIT，15 道有 WAIT → ANSWER 转换。
 
-每题 11 个字段：`video_id`、`question_id`、`qa_type`、`query_time`、`question`、`decision_at_query`、`decision_reason_at_query`、`trigger_criterion`、`answer_time`、`reference_answer`、`evidence_windows`。时间沿用源视频秒数，证据窗为闭区间。触发条件、参考答案和证据窗用于标注与复核；推理输入只使用问题及当时可见的上下文。部分题的证据来自教学切镜或画中画，另一些来自连续扫查中的渐变。[数据与逐视频清单](../results/qa_v3_holdout10/README.md) · [生成规则](QA_GENERATION_RULES_zh.md) · [审核记录](../results/qa_v3_holdout10/audit.json)
+每题 11 个字段：`video_id`、`question_id`、`qa_type`、`query_time`、`question`、`decision_at_query`、`decision_reason_at_query`、`trigger_criterion`、`answer_time`、`reference_answer`、`evidence_windows`。时间沿用源视频秒数，证据窗为闭区间。触发条件、参考答案和证据窗用于标注与复核；推理输入只使用问题及当时可见的上下文。部分题的证据来自教学切镜或画中画，另一些来自连续扫查中的渐变。[数据与逐视频清单](../results/qa_v3_holdout10/README.md) · [生成规则](../docs/archive/QA_GENERATION_RULES_zh.md) · [审核记录](../results/qa_v3_holdout10/audit.json)
 
 ### 怎样生成一道流式 QA
 
 1. 按原视频时钟定位独立的视觉事件，区分连续扫查、历史回放、讲解切镜。可以由模型自主提问；题型由可见内容决定，每个视频没有四类配额。
 2. 在提问时刻暂停，只用此前可见的画面写英文问题、当前决定和理由。若两段影像都已出现，可立即比较；若题目要求“再次出现”，需写清本次变化怎样才算发生，问句不能透露未来答案。
 3. 对等待题逐秒向前核验，快速变化处回看连续原帧。把首次明确满足触发条件的采样时刻记作 `answer_time`；模糊过渡点单列审核。到审核区间结束仍无证据时，答案时间和参考答案均为 `null`。
-4. 保存支持判断的最短证据窗；跨时比较保留前后两段。静音复核画面是否足以作答，检查字幕、箭头和教学布局是否泄露答案。QA v3 实际采用抽帧和带时间戳的 ASR，本批尚未逐题实施遮字消融。[标注与审核规则](QA_GENERATION_RULES_zh.md)
+4. 保存支持判断的最短证据窗；跨时比较保留前后两段。静音复核画面是否足以作答，检查字幕、箭头和教学布局是否泄露答案。QA v3 实际采用抽帧和带时间戳的 ASR，本批尚未逐题实施遮字消融。[标注与审核规则](../docs/archive/QA_GENERATION_RULES_zh.md)
 
 ## 3. v1 Overfit 配置与共用模块参数量
 

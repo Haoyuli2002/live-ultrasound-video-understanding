@@ -1,6 +1,6 @@
 # 从已有视频 QA 构建 WAIT、等待理由和 ANSWER 样本
 
-适用于 ActivityNet-QA、MSRVTT-QA、MSVD-QA、MovieChat-1K 等带原视频和参考答案的数据。输入是已有 QA，输出是有视觉依据的英文流式 QA，供 Event Retrieval 辅助训练。参考超声 QA v4 中的事件定位、问题指代、等待理由和帧来源记录。这里用训练模型在 1 fps 输入上**首次可答的整秒**监督首答。[QA v4 规则](QA_EVENT_RULES_zh.md) · [Event Retrieval 评测协议](../event_retrieval/EVALUATION_PROTOCOL_zh.md)
+适用于 ActivityNet-QA、MSRVTT-QA、MSVD-QA、MovieChat-1K 等带原视频和参考答案的数据。输入是已有 QA，输出是有视觉依据的英文流式 QA，供 Event Retrieval 辅助训练。参考超声 QA v4 中的事件定位、问题指代、等待理由和帧来源记录。这里用训练模型在 1 fps 输入上**首次可答的整秒**监督首答。[QA v4 规则](../QA_EVENT_RULES_zh.md) · [Event Retrieval 评测协议](../../event_retrieval/EVALUATION_PROTOCOL_zh.md)
 
 ## 1. 先找答案证据，再选提问时刻
 
@@ -74,6 +74,6 @@
 | 9 | `<WAIT> A hand is reaching toward the brush, but the arm is hidden behind the rack.` |
 | 10 | `<ANSWER> He picks it up with his right hand.` |
 
-当前全量训练通过 `load_split → load_examples` 读取 `tasks.jsonl`、`samples.jsonl`、`video_map.json`。该加载器只接受裸 WAIT，且返回的训练行没有 WAIT 正文。十视频 overfit 加载器仅在提问秒拼上理由。接入这份标注时需要导出或扩展加载器，按 `(qa_id, current_time)` 把每个经核验的理由传入训练行的 `target`。`prepare_decision` 已支持显式 `target`。验收用上例走实际加载入口，核对得到 2 条带理由 WAIT、2 条裸 WAIT、1 条 ANSWER，未来字段均未进入提示。[全量加载器](../endtoend/data.py) · [overfit 加载器](../event_retrieval/overfit_data.py) · [训练目标入口](../event_retrieval/train.py)
+当前全量训练通过 `load_split → load_examples` 读取 `tasks.jsonl`、`samples.jsonl`、`video_map.json`。该加载器只接受裸 WAIT，且返回的训练行没有 WAIT 正文。十视频 overfit 加载器仅在提问秒拼上理由。接入这份标注时需要导出或扩展加载器，按 `(qa_id, current_time)` 把每个经核验的理由传入训练行的 `target`。`prepare_decision` 已支持显式 `target`。验收用上例走实际加载入口，核对得到 2 条带理由 WAIT、2 条裸 WAIT、1 条 ANSWER，未来字段均未进入提示。[全量加载器](../../endtoend/data.py) · [overfit 加载器](../../event_retrieval/overfit_data.py) · [训练目标入口](../../event_retrieval/train.py)
 
 试点可先从 ActivityNet-QA train 抽 100 道原题、覆盖多个视频。以原题数为分母报告延迟、即时、待复核与舍弃数；对保留的延迟题抽看问点、中间 WAIT 理由及首个 ANSWER 的证据帧，记录“其实早已可答”“问句或理由泄露结果”“首次可答秒偏早或偏晚”的数量，再决定是否扩大到其他来源。

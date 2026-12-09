@@ -1,6 +1,6 @@
 # QA v4：事件优先的流式超声 QA 生成规则与数据格式
 
-2026-11-29 · 本文定义的数据集称为 **QA v4**，用于新建的流式超声视频理解 benchmark。旧版 Stage3 QA 和 [QA v3（11 字段）](QA_GENERATION_RULES_zh.md) 保留原样，不按本文改写。
+2026-11-29 · 本文定义的数据集称为 **QA v4**，用于新建的流式超声视频理解 benchmark。旧版 Stage3 QA 和 [QA v3（11 字段）](archive/QA_GENERATION_RULES_zh.md) 保留原样，不按本文改写。
 
 ## 0. 目标与原则
 

@@ -283,7 +283,7 @@ hands_on_ultrasound_teaching
 
 ## 1.5 实现命令
 
-具体 VLM 分类、Qwen3.5 vLLM serving、label merge 和 stage-specific keep/drop map 生成命令见 `docs/HOW_TO_RUN_PIPELINE.md`。
+具体 VLM 分类、Qwen3.5 vLLM serving、label merge 和 stage-specific keep/drop map 生成命令见 `docs/archive/HOW_TO_RUN_PIPELINE.md`。
 
 ---
 
@@ -883,7 +883,7 @@ Long-summary compression 只在完整 60 秒 block 后发生：
 
 # 3.8 实现命令与数据格式
 
-Stage 2 的 JSONL 样本格式、dense local summary labels、训练、推理和评估命令见 docs/HOW_TO_RUN_PIPELINE.md。
+Stage 2 的 JSONL 样本格式、dense local summary labels、训练、推理和评估命令见 docs/archive/HOW_TO_RUN_PIPELINE.md。
 
 ---
 
@@ -1098,7 +1098,7 @@ t_5 ≥ answer_time → y = 1
 
 # 4.8 实现命令与数据格式
 
-Stage 3 的 QA JSONL 格式、训练和评估命令见 docs/HOW_TO_RUN_PIPELINE.md。
+Stage 3 的 QA JSONL 格式、训练和评估命令见 docs/archive/HOW_TO_RUN_PIPELINE.md。
 
 ---
 
@@ -1777,7 +1777,7 @@ vs.
 
 # 10. 实现检查清单
 
-详细命令和检查清单见 docs/HOW_TO_RUN_PIPELINE.md。
+详细命令和检查清单见 docs/archive/HOW_TO_RUN_PIPELINE.md。
 
 ---
 

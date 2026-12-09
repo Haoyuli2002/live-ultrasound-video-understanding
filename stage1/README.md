@@ -121,7 +121,7 @@ run the builder separately for the existing train and eval splits. The builder
 requires a matching transcript for every selected video, excludes transcripts
 outside the map, and prints selected-video and three-condition sample counts.
 It writes atomically, so a missing or malformed transcript does not replace a
-previous output. See `docs/HOW_TO_RUN_PIPELINE.md` for split-specific commands.
+previous output. See `docs/archive/HOW_TO_RUN_PIPELINE.md` for split-specific commands.
 Keep the eval JSONL out of `stage1.train --train-jsonl`; the trainer also holds
 out whole videos within the train split for validation.
 

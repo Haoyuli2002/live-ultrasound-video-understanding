@@ -1150,3 +1150,889 @@ User request (2026-12-03): drop retrieval; long Q-Former gets up to 120 frames u
 2026-12-03 · StreamRAG review commit. Include segmentation, review builders and templates, portable holdout16 artifact (Git LFS) and compact preview. Checked script syntax and verified the full artifact contains 16 embedded video datasets.
 
 2026-12-03 · Benchmark demo commit. Include ActivityNet-QA source and offline bundle (Git LFS) plus the MovieChat builder and template for separately loaded media. Rebuilt both pages in temporary directories and verified byte-for-byte matches with the workspace outputs.
+
+2026-12-03 · SBS benchmark retrieval analysis (CPU, no GPU): tools/drift_vs_evidence.py maps the 22-QA evidence windows onto Drift segments (0.02·3s and 0.01·5s from the shared 2B indexes); tools/visibility_current_impl.py checks, per evidence frame, whether the current event_retrieval design (24-frame short window + Top-5 published events, one representative frame for scoring) can see it at answer time. Drift 0.02·3s: 45/304 evidence frames invisible (inside a still-open long segment, outside the short window), 0.01·5s: 11/304; only 4 of 22 items need long-term retrieval, so ≥ ~90% of filled Top-5 slots are structurally noise (no score threshold).
+2026-12-03 · SBS benchmark frame alignment fix. The annotation frames (ffmpeg fps=1:round=down) stored the last frame of [N, N+1) as N.jpg, i.e. the frame the model (event_retrieval replay: decord, last frame with PTS ≤ t) only sees at N+1; verified on all 798 frames (old N == new N+1). New tools/extract_aligned_frames.py re-exports frames/{vid}/{t:05d}.jpg with the model rule plus frames/{vid}/manifest.jsonl (decision_s, frame_index, pts); old export kept as frames_ffmpeg_rounddown_misaligned/; prepare.py no longer extracts frames. Acceptance: FgH5 00072.jpg = box only (PTS 71.97), 00073.jpg = colour flow (PTS 72.97). Re-checked all 22 QA on aligned frames (WAIT items first, native-resolution crops for needles): FgH5 Q02 t_appear 72→73, WAIT 71→72 (box shown, no colour), ev [[73,73]], answer [73,76]; FgH5 Q06 needle t_appear/t_ready 243/249→250/250 (before 250 the line cannot be told from tissue planes at 640×360; flagged uncertain), WAIT 245 reason rewritten; FgH5 Q03 label [72,77], Q04 ev [73,83]; JcCZ Q02 WAIT 72→74 (RUQ still on screen to 73), ev [50,73]; JcCZ Q03 label [74,82]; JcCZ Q05 t_appear 149→150; JcCZ Q07 ev [214,217]; JcCZ Q08 pleural line stays 229; J9 Q02 ev [155,156] (tablet blank at 154), note menu 158-160 / colour from 161; J9 Q03 ev [161,175]; J9 Q04 needle 212→213. qa_check errors: []. Segments/captions: times read off old frames mapped by frame identity (+1) except re-judged boundaries (Fg 19 kept, Fg needle segment 250, Jc pleural line 229 kept, J9 site-4 start 155, J9 menu 158-160 / Doppler 161-175). Rules EN/ZH: new principle 7 (all times are decision seconds on the model's sampling; frames + manifest) and t_appear / t_ready defined as first decision seconds, optional *_source_pts fields. Benchmark page republished (version 1796324604-2cb9) with corrected data and the time-convention rule; Drift/visibility analyses re-run (conclusions unchanged).
+2026-12-03T20:35:00Z · Allocation 5980637 started 20:07:27Z on mcml-hgx-a100-015 (limit 6h → ends ~02:07Z); BS3/GA5 training launched automatically. At update 23/413: no OOM, ~69 GiB/80 GiB per GPU, steady ~41 s/update (GPU util 14–33%, appears CPU/data-bound) → updates ETA ~01:00Z, then holdout loss.
+2026-12-03 · Urinary-tract video 3X0o1-V1jtE (train split): reviewed the codex 21-QA draft (batches/qa_sbs_urinary_balanced_21_v1) and, per user, regenerated it by Claude Code under the benchmark rules. New batch `cluster_data/benchmark_sbs/batches/qa_sbs_urinary_claude_v1/` (frames re-exported with tools/extract_aligned_frames.py, frame indexes identical to the codex batch; qa.jsonl, qa_check.json, README.md) via new `tools/qa_author_urinary.py`. 14 items, no padding: proactive 2, operation 3 (answer_window shortened on 2 where the narration subtitle states the action), observation 2, comparison 2 (short), multi_event 1 (wait, list), notification 2, recall 2 (short 1, long 1); 5 WAIT-first; checks pass (errors []), evidence kept out of overlay intervals 37-66 s / 131-143 s. Dropped vs the codex draft: subtitle-leaking operations, repeated long→short-axis / "which tip is deeper" items, right-kidney slope items taken during the rotation (158-160 s), gradual-onset notification (left-kidney rotation). Old batch README marked superseded. Rules EN/ZH §5: new burned-in-subtitle leakage rule (no subtitle up to answer_window end may state the answer; shorten the window with a note).
+2026-12-03T20:45:00Z · Per user, cancelled allocation 5980637 (uniform120 4B run at update 39/413 after 36 min, ~43 s/update with CPU AdamW on 2×A100; no checkpoint saved). Requested held 1×H100 interactive allocation **5981836** (mcml-hgx-h100-94x4, qos mcml, 16 CPU, 200G, 4h, salloc --no-shell), PENDING (Priority), estimated start 2026-12-05T00:21 (CET). Plan: rerun the same uniform120 run as in the old 4B setup (1 GPU, GPU AdamW, BS3/GA10, no --cpu-adamw).
+2026-12-03 · Urinary video 3X0o1-V1jtE added to the SBS benchmark (per user). videos.jsonl gains it with split `train_prior` (in the earlier 9B training set; report separately) and text_overlay_intervals; aligned frames + manifest copied to frames/3X0o1-V1jtE; 19 manual segments with captions added to tools/claude_segments.py / claude_captions.py (70 segments total). tools/qa_author.py now appends batches/qa_sbs_urinary_claude_v1/qa.jsonl (run tools/qa_author_urinary.py first): main qa.jsonl = 36 items, checks errors []. New QA field `review_flag` / `review_flag_zh` (rules EN/ZH field table + example): author's uncertainty for human review; set on 8 items (FgH5 Q06 needle onset; 3X0o1 Q02 shortened window, Q04 rib cause inferred, Q06 negative hydronephrosis, Q07 onset 120/121, Q08 partial subtitle leak, Q09 t_appear 204/205, Q14 onset 237/238). Benchmark page republished (version 1796330891-71d7): 4th video (15 fps preview + strip), ⚑ Needs review tag + reason section on cards, ring on flagged QA dots, "only items that need review" filter, flagged count per video, subtitle-leak rule in the rules summary. Site copy in cluster_data/benchmark_sbs/site/. Not browser-verified.
+2026-12-03 · Benchmark rule (user decision): 1 s onset tolerance. When t_appear / t_ready could be either of two adjacent decision seconds, both count as correct: annotate the earlier second and extend answer_window end by 1 s, both seconds named in note (rules EN/ZH §3; page rules summary). Applied to 3X0o1 Q07 (right kidney 120/121 → window [120,124]), Q09 (t_ready 206→205, 205/206 → [205,216], ev [205,205]) and Q14 (bladder back 237/238 → [237,241]); their review flags removed. tools/qa_author_urinary.py gains onset_tol (≤1, needs note). Remaining review flags: FgH5 Q06 (needle onset, >1 s uncertainty), 3X0o1 Q02, Q04, Q06, Q08. Checks errors []. Page republished (version 1796331716-2e72); site copy + batch README updated.
+2026-12-03 · Per user, deleted 3X0o1 observation at 98 s (rib acoustic shadows; the rib cause could only be inferred). Urinary set now 13 items (observation 1), later ids shift down by one (old Q05→Q04 … Q14→Q13); review flags re-keyed: Q02 (shortened window), Q05 (negative hydronephrosis), Q07 (caliper recall, partial subtitle leak). Main qa.jsonl 35 items, checks errors []. Page republished (version 1796331872-e18f); site copy and batch README updated.
+2026-12-03 · 3X0o1 QA revised after the Codex review (7 pass / 6 modify / 0 delete; each point re-checked on the aligned frames before applying). Q04 comparison: earlier evidence [78,80] (before caliper line / pole-to-pole subtitle), facts "long oblique oval → compact rounded". Q05 multi_event: narrowed to "clearly dilated pelvis/calyces in the views shown", right-kidney cross-section only clear from 163/164 s → t_ready 161→163, ev [162,163], extra WAIT at 161, answer_window [163,172] (subtitle on hydronephrosis signs from 173 s). Q06 notification: answer "part of a curved renal outline". Q07 recall: now asks the frozen long-view shape and which end is deeper, ev [78,81], gap 79. Old Q09 edge-shadow recall moved 214→230 (shadows reappear at 216, inside the old window), ev + [216,216], gap 14; now Q11 by order. Bladder-wall observation (now Q09) narrowed to the current view. All review flags on this video cleared (Q02 kept as is). Recall gap now measured to the latest evidence end (both author scripts; pilot items unchanged). Checks errors []; main qa.jsonl 35 items, only FgH5 Q06 still flagged. Page republished (version 1796333407-93c2); site copy and batch README updated.
+2026-12-03 · Workflow (user decision): benchmark QA is generated by Claude Code, reviewed by Codex, then Claude re-checks each review point on the frames and decides accept / adjust / reject.
+2026-12-03 · Rule change (user): principle 3 (EN/ZH) now targets all seven QA types per video with ≥3 items each, without padding; shortfalls recorded per video in videos.jsonl qa_coverage {type: {n, reason}}. Current coverage (obs/rec/cmp/multi/op/pro/notif): FgH5 2/1/1/0/1/1/1, JcCZ 2/2/1/1/2/1/1, J9wz 2/1/0/0/1/0/1, 3X0o1 1/2/2/1/3/2/2 — backfill pending.
+2026-12-03 · Per user: benchmark construction ignores earlier Qwen3.5 training-set membership (training data will be re-collected later, excluding benchmark videos). 3X0o1-V1jtE split train_prior → test; 'report separately' notes removed from videos.jsonl, page (version 1796334595-4929), batch README and segment comment.
+2026-12-03 · Benchmark video order: cluster_data/benchmark_sbs/video_order.jsonl lists the 33 videos with operator + ultrasound views (cluster_data/video_layout/side_by_side_20261203.json: split screen 12, US main + operator inset 14, operator main + US overlay 7) with rank / layout / duration / topic / status. Order: the 4 benchmark videos first (backfill), then split screen, US main + inset, operator main + overlay (each by duration), then the 4 videos > 800 s. 0WAV2h2N6MY has the same opening narration as J9wzPBJ5vOI (possible duplicate, check at its turn).
+2026-12-03 · Video 1/33 (3X0o1-V1jtE) backfilled toward 7 types × ≥3: +6 items (comparison 31 s image before/after gain, observation 33 s cortex darker than spleen, observation 124 s no perirenal fluid, notification 160 s kidney slides out 168/169, proactive 228 s no debris on long-axis floor, recall 236 s lumen tapered when angled under pubis); now 19 items, coverage obs/rec/cmp/multi/op/pro/notif 3/3/3/1/3/3/3. multi_event shortfall recorded in videos.jsonl qa_coverage (narration names each organ/plane → order/list leaks; out-of-view episodes too gradual to count); all comparisons short-term (noted). qa_author.py now reports per-video coverage and coverage_pending (types < 3 without a qa_coverage reason). New tools/batch_readme.py (header.md + coverage + items). Main qa.jsonl 41 items, errors []. IDs renumbered by query time; the 6 new items (Q03, Q04, Q09, Q11, Q15, Q19) await Codex review. Page republished (version 1796335275-5034).
+2026-12-03 · Codex review of the 6 urinary backfill items, each point re-checked on frames: Q03/Q04 pass; Q09 reworded to the visible renal margin (no clear fluid pocket) + note; Q11 answer_window shortened to [168,169] (kidney re-enters at 170 s, clear at 171), WAIT@160 reworded, 'uniform tissue' fact dropped; Q15 facts limited to the visible floor (no clear layering; 'anechoic lumen' dropped, already in Q13), t_appear meaning noted; Q19 neutral question (no pubic-angle cue), evidence [208,212], gap 24, answer 'narrowed, tapered, broadened again' (dropped 'nearly closing'). Rejected Codex's multi_event proposal (which end of each kidney is deeper): right long view 154-158 s is near-horizontal, 158-161 s mid-rotation, and it repeats Q10; reason added to qa_coverage. qa_coverage now also in the batch videos.jsonl. Main qa.jsonl 41, errors [].
+2026-12-03 · Video 2/33 (FgH5RWkhD0g) backfilled. Its items moved from tools/qa_author.py into new tools/qa_author_fgh5.py → batches/qa_sbs_fgh5_claude_v1 (qa.jsonl, qa_check.json, videos.jsonl, header.md, README.md, frames → ../../frames), merged via EXTRA; the recall/comparison bucket check now runs over the merged set. +6 items: operation device 82 s (Doppler off, aw [82,83]), observation 86 s (large circle much bigger than the bundles, resting on a bright line), multi_event order 120 s (cluster → colour flow → grey circle), recall 160 s long (cluster on the left of the circle; gap 72), notification 209 s (artery back at the left edge 216/217), proactive 240 s (tip deep to the bundles, right of the artery; ready 249/250; flagged). Per-second re-check fixed old items: needle first clear at 224 s, not 250 (proactive t_ready 224; still flagged); the "large black circle" observation moved 205 → 192 (artery off-screen 208-215); comparison earlier-state window [200,235] → [200,222]. Segments/captions M012/M013 re-cut at 224. Overlays now include the pen pointing on the monitor (90-103, 125-132, 140-143) and the labelled still 182-186. Coverage obs/rec/cmp/multi/op/pro/notif 3/2/1/1/2/2/2; shortfalls recorded in qa_coverage (640x360 live block, static split section, no operator view in the live block). Main qa.jsonl 47, errors []. Page version 1796337087-1e2d. The 6 new items await Codex review.
+2026-12-04 · Codex review of FgH5RWkhD0g (13 items: 4 pass / 8 modify / 1 delete), each point re-checked on frames and applied: colour recall reworded (filling varied; no artery name required); Doppler-off operation reworded (exit colour mode, keep observing in grayscale); cluster-side recall moved to 178 s (section card, gap 90); lower-left cavity observation no longer asks the name, because the labelled still at 182-186 s already writes "Subclavian Artery"; cavity-return notification t_appear 215 (+1 s tolerance); live-block comparison now [190,194] vs [269,272] on the dark areas only. Needle-onset proactive turned into an observation at 249 s (direction of the needle-like line): similar faint lines from 214 s, clear at 224 s, beyond tolerance. Tip-position proactive deleted. Order multi_event deleted (lumen first appearance ambiguous; overlaps the new comparison). Codex's 4 candidates adopted: second colour spot (proactive at 68, aw [73,76]), main-lumen colour first fades (notification at 76, t_appear 79, aw [79,80]), lumen outline before/after the colour check (comparison at 86, gap 17), cavity side of the cluster in split vs full-screen scan (multi_event list at 198). Now 15 items, coverage obs/rec/cmp/multi/op/pro/notif 4/2/2/1/2/1/3; shortfalls updated in qa_coverage; no review flags. BENCHMARK_RULES_en/zh §5: a label shown before query_time that names the structure or states the answer also blocks the question. Main qa.jsonl 49, errors [].
+2026-12-04 · Video 3/33 (JcCZBKSdIRk, FAST) backfilled. Items moved from tools/qa_author.py into new tools/qa_author_jccz.py → batches/qa_sbs_jccz_claude_v1 (merged via EXTRA). Fixes to old items:
+  - evidence of the multi_event (now [50,58],[94,106],[113,122]), the RUQ→LUQ operation ([50,58],[69,70]) and the spleen recall ([94,106]) overlapped on-screen labels;
+  - redundant key fact dropped from the liver-kidney observation;
+  - pleural-line notification now has a 229/230 s tolerance.
+  +7 items:
+  - proactive 47 s: near-field organ = liver, 50/51 s;
+  - notification 74 s: curved bright line in the left flank at 78 s;
+  - operation 104 s: next move to the suprapubic midline, label [110,113], panel switches at 112 s;
+  - comparison 160 s: heart first appearance vs settled subxiphoid view;
+  - operation 176 s: next move to the left parasternal window, label [184,192], panel at 190 s;
+  - notification 180 s: heart back on screen at 190/191 s;
+  - observation 200 s: no fluid layer between the back wall of the heart and the bright line beneath it.
+  Overlays recorded in videos.jsonl. The info panel names every view, so view names and view order are never asked. Now 17 items, coverage obs/rec/cmp/multi/op/pro/notif 3/2/2/1/4/2/3, with shortfalls in qa_coverage. Main qa.jsonl 56, errors []. The 7 new items await Codex review.
+2026-12-04 · Video 4/33 (J9wzPBJ5vOI, genicular block) backfilled. Items moved into new tools/qa_author_j9wz.py → batches/qa_sbs_j9wz_claude_v1 (merged via EXTRA); tools/qa_author.py now only merges the four per-video scripts. Old-item fixes: the Doppler-flow recall evidence now starts at 168 s (161-167 s is a whole-box flash artifact); the Doppler-on operation answer_window is [156,157] (menu on screen from 158 s). +7 items: comparison 56 s (bone arched with peak → smoother curve, gap 32, long), notification 72 s (tissue image back at 75/76 s), proactive 84 s (first colour deep above the bone at 89 s, aw [89,91]), observation 104 s (whole-box colour = flash artifact, not a vessel), operation 174 s (Doppler off, aw [174,175], label 176), comparison 186 s (bone line horizontal → oblique), multi_event count 247 s (three injection spots). Overlays recorded in videos.jsonl. Coverage obs/rec/cmp/multi/op/pro/notif 3/1/2/1/2/1/2, with shortfalls in qa_coverage (small tablet image, flash artifacts). Main qa.jsonl 63, errors [], coverage_pending empty for all 4 videos. The 7 new items await Codex review.
+2026-12-03T23:50:00Z · Waiting on H100 allocation 5981836 (estimate 2026-12-05T00:14Z). Added run_h100.sh (1 process, GPU AdamW, BS3/GA10, RUN=fit_h100) and wait_and_launch_h100.sh (nohup on login node; launches via srun --overlap when RUNNING; on CUDA OOM retries once BS2/GA15 into fit_h100_bs2). Log: logs/wait_h100.out. The cancelled A100 attempt left a partial fit/ (no checkpoint).
+2026-12-04 · Codex review of JcCZBKSdIRk (17 items: 5 pass / 11 modify / 1 delete), each point re-checked on frames.
+  Deleted:
+  - the LUQ→pelvis next-move item: the info panel briefly shows "View: Bladder" at 83-86 s, and the item only tests the scan order.
+  Reworded:
+  - fluid list: pelvis not called negative; [131,133] added as the scope end;
+  - near-field proactive: asks the echotexture and position, not the organ name; aw [50,58];
+  - RUQ→LUQ and subxiphoid→parasternal operations: now tied to an imaging target; parasternal label [189,192];
+  - pericardial proactive: visible interface only;
+  - spleen-interface recall: no position or naming, because of the earlier label;
+  - heart-return notification: trigger is the elongated chambers, t_appear 191 (the panel switches at 190 s);
+  - streak correction: no gel or pressure scoring; label [223,225];
+  - pleural-line notification: "continuous line"; 227 s WAIT reworded.
+  Codex candidates:
+  - adopted: multi_event order of the three image stages at 235 s (aw [235,237], before the red arrow); proactive slope of the interface at the next lung spot at 251 s (t 255/256, aw [256,261], video end);
+  - rejected: recall of streaks vs repeats (duplicates the order item); long heart comparison (overlaps the two heart comparisons).
+  Now 18 items, coverage 3/2/2/2/3/3/3. Main qa.jsonl 64, errors [].
+2026-12-04 · Codex review of J9wzPBJ5vOI (12 items: 10 modify / 2 delete), each point re-checked on frames.
+  Deleted:
+  - Doppler-off operation at 174 s: the box is still there at 176 s, with colour at 177 and 184 s, so the action cannot be verified;
+  - needle-appears notification at 200 s: a candidate line at 208 s comes and goes and cannot be told from tissue interfaces.
+  Reworded:
+  - bone-shadow observation: strong cortical reflection, little returning signal;
+  - first-spot bone comparison: prominent local bump → smoother outline;
+  - tissue-return notification: required fact is texture under the top band;
+  - first-colour proactive: mostly red, right part of the box, along the deep interface;
+  - flash-artifact observation: stem no longer gives the answer;
+  - Doppler-on operation: box placement scored separately, label [158,166];
+  - bone-direction comparison: evidence [170,171], aw [186,187] (touch marker from 188 s), gap 15;
+  - Doppler recall: asks intermittent vs one stable lumen;
+  - needle observation: visible line direction and depth only, evidence [227,230];
+  - count item: operation phases separated by lift-offs, 5 windows.
+  Codex candidates:
+  - adopted: multi_event colour-state order at 107 s (aw [107,108]); comparison at the second spot at 118 s (gap 40); notification of tissue disappearing at 144 s;
+  - rejected: recall at 120 s (duplicates the multi_event); restore-contact operation at 72 s (common sense, duplicates the notification); proactive at 140 s (same transition as the notification).
+  Now 13 items, coverage 3/1/3/2/1/1/2, with reasons in qa_coverage. Main qa.jsonl 65, errors [], coverage_pending {}.
+  Follow-up: frames 60/62, 156-161, 169-175, 125/134, 151/155, 235/243 also checked. Orange touch markers at 62 s and 188-189 s added to the J9wz overlay list (script, videos.jsonl, header); no evidence window touches them.
+2026-12-04 · Video 5/33 (v-Wb_N98h1Q, popliteal sciatic block, 151 s, split screen) authored.
+  Setup:
+  - aligned frames exported for this video only (extract_aligned_frames logic, frames dir untouched);
+  - 17 segments + captions added to claude_segments.py / claude_captions.py;
+  - videos.jsonl entry with overlays [0,2],[31,46],[58,65],[72,73],[128,133],[137,151].
+  New tools/qa_author_vwb.py → batches/qa_sbs_vwb_claude_v1 (added to EXTRA). 12 items, coverage obs/rec/cmp/multi/op/pro/notif 3/2/2/1/1/1/2, with shortfalls in qa_coverage. US is on screen only 49-136 s, and the purple/green marks label the nerve, its two branches and the anaesthetic, so none of those are asked. Answer windows end before each mark appears.
+  Main qa.jsonl 77, errors [], coverage_pending {}. video_order.jsonl: 1-4 done, 5 drafted. Awaiting Codex review.
+2026-12-04 · Codex review of v-Wb_N98h1Q (12 items: 1 pass / 6 modify / 5 delete), each point re-checked on frames.
+  Deleted (4):
+  - comparison 56 s: same transition as the 54 s notification;
+  - needle-entry operation 76 s: common sense; the needle is still off the skin at 79 s and reaches it only at 80-82 s;
+  - skin-prep recall 86 s: not an ultrasound finding;
+  - tip-position observation 116 s: the tip merges with the interface below the oval at 112-117 s.
+  Modified:
+  - posterior-enhancement observation: compares with the tissue either side, aw [52,53];
+  - vessel-gone notification: no oval required;
+  - count item: evidence is the two appearances only;
+  - needle-onset notification: short oblique line at the left edge;
+  - needle-course observation: no "whole shaft";
+  - needle comparison: visible extent only.
+  Kept against Codex: the vessel–oval relation recall at 120 s. The purple marks cover only the oval, and there is no vessel in those frames, so §5 does not apply.
+  Codex candidates adopted:
+  - proactive 74 s: needle beside the probe at 79 s but not yet traceable on US, aw [79,86];
+  - long comparison 126 s: needle visibility clear → lost at 94 s → long segment again, gap 32, aw [126,127].
+  Now 10 items, coverage 2/1/2/1/0/2/2, with reasons in qa_coverage. Main qa.jsonl 75, errors [].
+2026-12-04 · Video 6/33 (0WAV2h2N6MY) skipped by user decision: re-edit of J9wzPBJ5vOI (same procedure footage and narration script, 282 vs 255 s, different file), with PainExam labels, arrows and X-ray slides. video_order.jsonl: status skipped, duplicate_of J9wzPBJ5vOI; video 5 marked done.
+2026-12-04 · Video 7/33 (CW3TLabogko, cardiac POCUS troubleshooting, 330 s, split screen) authored.
+  Setup: aligned frames for this video only; 24 segments + captions; videos.jsonl entry (overlays [2,7], [314,329]).
+  New tools/qa_author_cw3.py → batches/qa_sbs_cw3_claude_v1 (added to EXTRA). 15 items, coverage obs/rec/cmp/multi/op/pro/notif 3/1/2/1/4/1/3, with reasons in qa_coverage.
+  Operations, each answer window ending before the action is visible:
+  - device: reduce depth (20→15 cm at 25 s);
+  - correction: slide off the sternum (145-151 s dark → 152 s);
+  - correction: slide down a rib space for the foreshortened apical view (atria at 257 s);
+  - correction: flatten the subcostal probe (heart at 310 s; flat-hand gesture 298 s and presenter demo 304-308 s excluded).
+  Main qa.jsonl 90, errors []. Awaiting Codex review.
+2026-12-04 · Video 7 (CW3TLabogko) Codex round 1 applied after re-checking the frames: 15 → 14 items.
+  Coverage obs/rec/cmp/multi/op/pro/notif 3/2/2/1/2/1/3. Backup: scratchpad qa_author_cw3.before_codex1.py.
+  Accepted:
+  - Q01 label [24,27], aw [22,22] (hand reaches for the machine at 23 s);
+  - deleted the sternum (147 s) and rib-space (245 s) operations, whose probe moves cannot be verified;
+  - Q10, Q14, Q15 answers toned down;
+  - added recall 50 (image lost during the first turn, ev [40,43]).
+  Adjusted: Q06 kept as the four-chamber question; only the WAIT wording changed.
+  Rejected: proactive 79 (probe lifted? — ambiguous onset, negative answer).
+  qa_coverage reasons updated. Main qa.jsonl 89, errors [].
+2026-12-04 · Video 8/33 (SWzpcc4ZR-U, hernia tutorial) skipped with the user's agreement.
+  Reason: answers are on screen almost throughout — near-continuous instruction text, structure labels on the ultrasound, highlighted control-panel buttons, and hernia titles on the example clips — leaving only about 3-4 weak items.
+  Marked skipped with the reason in video_order.jsonl. Aligned frames kept in frames/SWzpcc4ZR-U.
+2026-12-04 · Video 9/33 (h14Ee2yAmUU, anterior sciatic nerve block, 419 s) authored. Main qa.jsonl 93, errors [].
+  Setup: aligned frames; 11 segments + captions; videos.jsonl entry. Overlays: title, red laser-pointer dots, slides plus the labelled anatomy still (283-294 s), end card.
+  New tools/qa_author_h14.py → batches/qa_sbs_h14_claude_v1 (added to EXTRA). Only 4 items:
+  - notification: bone appears at 106 s;
+  - observation 110: bone surface + acoustic shadow;
+  - observation 137: colour Doppler flow;
+  - recall 185: where the flow was, gap 45 s.
+  Low yield (75 s presenter, one unchanged bone view, grainy live block); every type's shortfall reason is in qa_coverage.
+  Awaiting Codex review.
+2026-12-04 · Video 9 (h14Ee2yAmUU) Codex round 1: all points accepted after checking the frames; 4 → 6 items.
+  Changes:
+  - WAIT moved 100 → 101 s; laser dot at 100 s added to the overlays;
+  - Q02 answer: bone cortex + shadow, femur not required;
+  - Q03 now at 135 s, ev [134,135];
+  - Q04 asks where the colour box was and how much it covered, gap 50 s, aw [185,187].
+  Added: comparison 119 (bone arc shifts right), observation 412 (dark band above the deep bright area).
+  qa_coverage reasons rewritten. Main qa.jsonl 95, errors []. Backup in scratchpad.
+2026-12-04 · Video 10/33 (PfxxVXsQsfY, appendix) skipped with the user's agreement.
+  Same Radiology Nation format as video 8: probe-position schematic, near-continuous instruction/finding text, structure labels, and titled pathology clips.
+  Reason recorded in video_order.jsonl.
+2026-12-04 · Video 11/33 (FpJFkPOfNHM, subclavian shrug technique, 439 s, phone footage) authored. Main qa.jsonl 101, errors [].
+  Setup: aligned frames; 16 segments + captions; videos.jsonl entry (overlays [0,7], [213,215], [432,438]).
+  New tools/qa_author_fpj.py → batches/qa_sbs_fpj_claude_v1 (added to EXTRA). 6 items:
+  - observation 70: vessel cross-section;
+  - notification 134: vessel appears at 141 s;
+  - proactive 226: two vessels, the left larger, t_ready 231;
+  - observation 270: bone (clavicle) shadow;
+  - notification 278: vessel vanishes at 282 s, aw [282,284];
+  - recall 330: vessel came back, gap 44 s.
+  Shortfall reasons for every type are in qa_coverage. Awaiting Codex review.
+2026-12-04 · FpJFkPOfNHM Codex review round 1 applied, each point checked on the frames; 6 → 5 items; main qa.jsonl 100, errors [].
+  - Deleted Q02 (vessel-appears notification): a similar dark area already shows at 122 and 134-135 s.
+  - Deleted Q06 (recall, vessel came back): the lumen merges with the shadow and reappears repeatedly at 282-330 s.
+  - Reworded Q03 (proactive: 229 s WAIT reason, "deeper part"), Q04 ("deep to it") and Q05 (trigger is "loses distinct outline against shadow"; timing unchanged).
+  - Added a short comparison at 358 s (bone interface and shadow, ev [354,356]+[358,358], aw [358,359]).
+  - Rejected the 315 s multi-event (two probe lifts): sub-second frames show the ~309 s touch-down flickering, so the lift count is ambiguous.
+  qa_coverage, header and README updated. Backup: scratchpad v11/qa_author_fpj.before_codex1.py.
+2026-12-04 · Wrote progress/benchmark_qa_progress_20261204.md and indexed it in progress/README.md.
+  Covers the benchmark QA status: 11/33 videos processed (8 authored, 3 skipped), main qa.jsonl 100.
+  Includes per-video and per-type tables, skip reasons, observations, the remaining queue and file locations.
+2026-12-04 · User confirmed videos 7, 9 and 11 (CW3TLabogko, h14Ee2yAmUU, FpJFkPOfNHM). Set them to done in video_order.jsonl.
+  Status now: 8 done, 3 skipped, 22 todo. Progress doc updated to match.
+2026-12-04 · Docs cleanup (approved by the user).
+  - Archived 19 historical docs to docs/archive/ with git mv: Stage1/2/3, pretraining, SFT V1, the old reference design and pipeline commands, QA v3 rules, GPU_TRAINING, training results 5963544/5958344, VIDEO_QA_TO_WAIT_ANSWER, workspace_cleanup json. Index: docs/archive/README.md.
+  - Deleted docs/asr_-1i1i9sbjqE.md, an unreferenced raw ASR transcript.
+  - Fixed all relative links to and from moved docs.
+  - Updated the current-work entry in README.md, README_zh.md, docs/WORKSPACE.md and CLAUDE.md: benchmark plus Event Retrieval, progress/ index, archive.
+  Not committed.
+2026-12-04 · Video 12/33 authored: qYM2sft8R2I (popliteal sciatic block, 492 s). Main qa.jsonl 105, errors [].
+  Layout: split view (photographed US screen + camera), then a clean full-screen US recording.
+  Setup:
+  - aligned frames;
+  - 16 segments + captions;
+  - videos.jsonl entry. Overlays: title 0-5, laser dots (several intervals, plus 290-342 on the skin), labels 359-362 and 385-388, end card 489-492.
+  New tools/qa_author_qym.py → batches/qa_sbs_qym_claude_v1 (added to EXTRA). 5 items:
+  - notification 72: colour box appears at 79;
+  - observation 86: meaning of the Doppler colours;
+  - recall 150: the round structure filled with colour, so it is a vessel (gap 63);
+  - notification 455: needle appears at 468;
+  - observation 476: in-plane needle, tip at the edge of the structure.
+  qa_coverage filled for all 7 types. Awaiting Codex review.
+2026-12-04 · qYM2sft8R2I Codex review round 1 applied; each point checked on the frames. 5 → 6 items; main qa.jsonl 106, errors [].
+  - Q01 kept; only the WAIT wording changed.
+  - Q02: answer now says colours encode opposite directions along the beam; scoring is per fact.
+  - Q03 recall rewritten: the central patch was mainly red, with blue spots below. The red does not fill the lumen in every frame, and the laser had pointed at the lumen.
+  - Q04: wording is now "distinct needle shaft"; the 465 s WAIT reason was softened.
+  - Q05: now asks for the shaft orientation; the tip-contact claim was dropped.
+  - Added a long comparison at 452 s (speckled area outline, ev [392,394]+[450,452], gap 58).
+  - Added laser dots at 130, 161, 175, 183 and 185 s; 290-342 extended to 343 in videos.jsonl and the segments.
+  Backup: scratchpad v12/qa_author_qym.before_codex1.py.
+2026-12-04 · Video 13/33 (BwSJCkTBN0c, shoulder, Radiology Nation format) skipped with user approval.
+  Reason: labels, instruction text and tear labels cover nearly the whole video. Reason recorded in video_order.jsonl.
+2026-12-04 · Video 14/33 (vmmrjy1bhEc, IVC, 114 s) skipped with user approval.
+  Reason: a view text box is on every frame; IVC/RA labels and probe-movement arrows cover nearly all the ultrasound.
+  The user asked to keep going one video at a time.
+2026-12-04 · Video 15/33 (P3FoSFIrfQA, apical 4-chamber, 123 s) skipped with user approval.
+  Reason: same series and format as video 14. A view text box is on every frame; heart diagram, arrows, method note and chamber labels are shown.
+2026-12-04 · Video 16/33 (m9s5AD_lBkY, parasternal long axis, 134 s) skipped with user approval.
+  Reason: same series as videos 14 and 15. A view text box is on every frame; arrows, a checklist note and structure labels are shown.
+2026-12-04 · Video 17/33 authored: ClZOJGWUbKo (vascular access centring tip, gel phantom, 140 s). Main qa.jsonl 114, errors [].
+  Setup: aligned frames, 12 segments + captions, videos.jsonl entry (overlays: title 2-7, lower-third 8-16, end card 134-139).
+  New tools/qa_author_clz.py → batches/qa_sbs_clz_claude_v1 (added to EXTRA). 8 items:
+  - notification 20: contact, target appears at 28;
+  - observation 33: simulated vessel, anechoic;
+  - notification 45: green centre line at 50;
+  - observation 70: what the line marks;
+  - notification 80: target becomes a band at 88 (tol 1);
+  - recall 92: button press before the line (gap 43);
+  - comparison 112: off-centre then centred (gap 83);
+  - multi_event 123: stretched into a band twice.
+  qa_coverage filled. Awaiting Codex review.
+2026-12-04 · ClZOJGWUbKo Codex review round 1 applied, every point checked on the frames. 8 → 9 items; main qa.jsonl 115, errors [].
+  Kept: Q01 (note fix), Q03 (note fix), Q07.
+  Changed:
+  - Q02: now asks for the features of a fluid-filled channel.
+  - Q04: moved to 74 s; lumen to the right of the line, aw [74,75].
+  - Q05: onset 89 s with a both-edges criterion; WAIT added at 88 s.
+  - Q06: recall of the finger position relative to the trackball.
+  - Q08: evidence [89,96] and [122,122].
+  Added: proactive at 38 s (target re-enters from the left, t_ready 43, aw [43,43]).
+  Backup: scratchpad v17/qa_author_clz.before_codex1.py.
+
+2026-12-04 · Benchmark video 18 i53LOORRHW8 (subclavian CVC, GE Venue, 230.856 s): extracted aligned frames; overlays [2,26],[68,72],[102,102],[122,122],[128,132],[159,162] (slides, drawn vessel fills, red curve, red needle-path line; no needle inserted). Added 10 segments + captions; tools/qa_author_i53.py → batches/qa_sbs_i53_claude_v1 (6 QA: notification 78, operation 88, observation 116, recall 150, comparison 200, multi_event 219; proactive 0). qa_coverage set; added to qa_author.py EXTRA; main qa.jsonl 121; video_order status drafted. Page data.json + media published (v1796401636-6c81). Awaiting Codex review.
+
+2026-12-04 · i53LOORRHW8 Codex review round 1 applied after frame re-checks (backup scratchpad v18/qa_author_i53.before_codex1.py): recall deleted (68-72 s fills reveal vessel count); notification t_appear 94, ev [94,94]; operation aw [88,90], no angle; comparison ev [187,190]+[198,200] gap 10; multi_event scoped to hands-on scan, ev [83,90]+[204,206], aggregation=count/multi_mode=immediate; proactive 60 added (t_ready 64, aw [64,67]). Also set aggregation/multi_mode on ClZOJGWUbKo Q09 (was missing). Still 6 items for i53; main qa.jsonl 121; header/README/qa_coverage updated; page v1796403450-2ffc.
+
+2026-12-04 · Benchmark video 19 -2RMojgpkuc (lung, curvilinear) skipped with user approval: on-image labels name nearly every structure (rib/shadow/pleural sliding/spleen/kidney/spine/diaphragm/liver/B-line) plus probe-position text; reason in video_order.jsonl.
+
+2026-12-04 · Benchmark video 20 e255Gus4v5Q (thoracic scan, LLUSM USIG) skipped with user approval: labels name rib/shadow/pleural line/lung sliding/A-line, B-line example clip, near-continuous Diaphragm plus Liver/CDA; reason in video_order.jsonl.
+
+2026-12-04 · Benchmark video 21 ltEmNQ6yzi4 (transvaginal pelvic phantom, 252.433 s), authored at user request despite heavy labels: 14 segments + captions; tools/qa_author_ltem.py → batches/qa_sbs_ltem_claude_v1 (5 QA: proactive 192 right-side oval with anechoic spot, operation 219 sweep to opposite side, notification 223 mass t_appear 228, comparison 229, recall 246 mass outline). Direction-only words (pt. right/left, anterior/posterior) kept in overlay intervals but excluded from the evidence check (§5 unavoidable). qa_coverage set; EXTRA updated; main qa.jsonl 126; status drafted; page v1796412378-5204. Video 18 marked done.
+
+2026-12-04 · Benchmark video 21 ltEmNQ6yzi4 Codex review round 1 applied after frame re-check (backup S/v21/qa_author_ltem.before_codex1.py): proactive 192 → observation 195 (dark focus inside the oval; oval already visible at 191-193 s, so the WAITs were wrong); operation 219 reworded, aw [219,219], patient-left not scored; notification 223 trigger = large mostly grey round structure without a black pocket (t_appear 228), "uniformly"/"mass" dropped; comparison 229 deleted (different structures, §2.3), Codex's 227-vs-229 replacement rejected for the same reason; recall 246 evidence [229]+[232], border = smooth round + thin bright line. Codex's multi_event at 57 s (probe-entry darkening then bands) rejected as not anatomically scorable. Also found: the "fake mass" label points at the dark-pocket oval, so items no longer call the large grey structure a mass. 4 QA (obs/rec/op/notif 1 each); qa_coverage, header.md, README updated; main qa.jsonl 125; page v1796417945-63e4.
+
+2026-12-05 · Video 21 ltEmNQ6yzi4 marked done in video_order.jsonl (user confirmed). Its segment/caption text "large round uniform grey mass" changed to "large rounded mostly grey structure" to match the Codex-round wording.
+
+2026-12-05 · Benchmark video 22 tMpjaozbegU (in-plane needle guidance on a gel vessel phantom, GCUS Hot Tips, 273.74 s): aligned frames + manifest exported for this video only (extract_aligned_frames logic). 14 segments + captions; videos.jsonl entry (OVL [1,72] title/slides, [266,273] end card; no labels on the ultrasound). tools/qa_author_tmp.py → batches/qa_sbs_tmp_claude_v1, 17 QA: observation 3 (84 long-axis tube, 120 no needle yet / static old tracks, 184 tip mid-lumen), comparison 3 (101 tube narrower, short 13 s; 233 second-pass tip further left, long 46 s; 245 lumen now holds the tip vs empty, long 119 s), proactive 2 (140 first tip at right edge, t_appear 147 tol 1; 205 top wall indented, t_appear 228 / t_ready 229), notification 3 (160 entry t_appear 179 tol 1; 184 withdrawal t_appear 188 tol 1; 215 re-entry t_appear 229 tol 1), multi_event 2 (195 order appear→enter→withdraw; 255 count = 2), recall 2 (205 first-pass tip mid-lumen, short 18 s; 250 tube vanished briefly at 95 s, long 154 s), operation 2 (220 next_move advance, label [224,230]; 231 when_to_stop, label [232,261]). Checks errors []; qa_coverage set; EXTRA updated; main qa.jsonl 142; status drafted; page v1796463214-d292.
+
+2026-12-05 · Benchmark video 22 tMpjaozbegU Codex review round 1 applied after frame re-check (backup S/v22/qa_author_tmp.before_codex1.py): obs 84 → "phantom tube, no needle tip visible"; comparison 101 now asks wall definition (narrowing unreliable, tapers at 98-99 s); proactive 140 onset_tol dropped (t_ready 148 clear); notification 160 WAIT 170 reworded (no clear dent); proactive 205 t_appear=t_ready=224 (shallow dent at 224, relaxes 225-227, dents again 228), 226 WAIT removed, future entry not scored; recall 205 (duplicate of obs 184) replaced by recall 160 on the 110 s tube tilt (right end shallower, walls parallel, gap 50); operation 220 aw [220,222], label [223,230] (tip visibly advances at 223); operation 231 aw [231,231]; comparison 245 deleted (wording gave the earlier state); recall 250 reworded; count 255 evidence [179,190]+[229,237]. Codex's extra wall-recovery proactive (187-190 s) rejected as overlapping the withdrawal notification. 16 QA; recall both long; qa_coverage (recall/comparison/operation/proactive reasons), header.md review table, README updated; errors []; main qa.jsonl 141; page v1796470840-2481.
+
+2026-12-05 · Video 22 tMpjaozbegU marked done (user confirmed). Video 23 DwtvZ0tC9ng (femoral nerve block): aligned frames exported for review, then skipped with user approval — monitor filmed by phone with a red laser pointer at 77-118 s and nearly continuously 138-277 s (no needle in that part), anatomy slide labelling artery/nerve/fascia iliaca/needle path at 287-291 s, and a dark 296-354 s clip with the needle sliding in and out of plane. Reason stored in video_order.jsonl.
+
+2026-12-05 · Benchmark video 24 WrsrvingZGI (VExUS bedside demo, handheld camera filming the GE LOGIQ monitor, 493.83 s): aligned frames exported for this video only. 19 segments + captions; videos.jsonl entry (OVL [378,394] measurement box; scanner UI text not a label; finger pointing avoided in evidence where it marks the answer). tools/qa_author_wrs.py → batches/qa_sbs_wrs_claude_v1, 17 QA: notification 3 (178 colour on t_appear 185; 196 spectral trace starts 205; 456 clear repeating peaks 470), proactive 3 (293 colours at 315: red-orange + blue vessel; 358 next trace above baseline & even, t_appear 366 / t_ready 368; 420 scattered red/blue spots, 441/442), observation 3 (220 trace mostly below baseline with upward peaks; 266 vessel blue; 475 sharp-rise gradual-fall peaks above baseline), comparison 2 (285 second below-baseline trace has much smaller upward peaks, short 29 s; 377 second above-baseline trace more regular / smaller swings, long 43 s), recall 2 (300 first colour mostly blue with red flashes, long 102 s; 355 trace hidden by room view was above baseline and irregular, short 21 s), multi_event 2 (210 order greyscale→colour→spectral; 396 count = 4 recordings), operation 2 (183 next_move colour then PW, aw [183,184], label [185,209]; 440 same for the final organ, aw [440,440], label [441,472]). Vessels/organ not named. Checks errors []; qa_coverage set; EXTRA updated; main qa.jsonl 158; status drafted; page v1796471559-302f.
+
+2026-12-05 · Benchmark video 24 WrsrvingZGI Codex review round 1 applied after frame re-check (backup S/v24/qa_author_wrs.before_codex1.py): operation 183 now colour-only (label [185,189]); operation 440 (duplicate) replaced by operation 466 "acquire pulsed-wave spectrum once flow is localized" (aw [466,467], label [468,471]); order 210 evidence [177,184]+[185,189]+[205,209] (avoids pointing) — Codex's claim that aggregation/multi_mode were null rejected (already order/immediate); comparison 285 → 272 (before pointing at 275-280, gap 16); proactive 293 WAIT 305 reworded, answer "signals"; recall 300 no "liver"; recall 355 → 359 (trace still visible on the room monitor until 357 s, gap 25); proactive 358 WAITs fixed (+366), aw [368,377]; comparison 377 → 375 so the answer window stays before the measurement box (Codex's replacement not taken, kept alongside); added comparison 334 within the third recording (gap 8) and recall 297 Y-shaped channel (gap 93); count 396 evidence = transition windows; proactive 420 +WAIT 441; notification 456 t_appear 471 (+WAIT 470); observation 475 aw [475,475]. 19 QA (comparison/recall now 3); qa_coverage, header.md review table, README updated; errors []; main qa.jsonl 160; page v1796472853-86b1.
+
+2026-12-05 · Video 24 WrsrvingZGI marked done (user confirmed). Benchmark video 25 7zLJdQSOFvM (Clarius femoral vessels for central line placement, 158.63 s): aligned frames exported for this video only; 10 segments + captions; videos.jsonl entry (OVL [0,7] title, [105,111] and [129,132] orange touch marker on the tablet, [151,158] end card; tablet ultrasound ~170x210 px; no needle; structures not named because the title names the femoral vein). tools/qa_author_7zl.py → batches/qa_sbs_7zl_claude_v1, 13 QA: observation 3 (60 bright area below the round structure; 85 two structures, round vs larger irregular; 145 right structure open), notification 3 (62 two structures side by side, t_appear 73; 100 right structure flattens, t_appear 112 tol 1; 124 back to centre, t_appear 133 tol 1), proactive 1 (116 re-expands on release, 120/121), comparison 2 (117 compressed vs before, short 13 s; 148 two-structure vs single-structure view, long 82 s), recall 2 (140 which one collapsed, short 21 s; 148 vessels sat at right edge, short 20 s), multi_event 1 (140 order compress→re-expand→right edge→centre), operation 1 (100 next_move compress, label [112,121]). Checks errors []; qa_coverage set; EXTRA updated; main qa.jsonl 173; status drafted; page v1796473157-9128.
+
+2026-12-05 · Benchmark video 25 7zLJdQSOFvM Codex review round 1 applied after frame re-check (backup S/v25/qa_author_7zl.before_codex1.py): notification 62 asks "again" (pair already visible 43-45 s), size not scored; obs 85 "rounder / less regular, deeper"; operation 100 no longer says "compressible"; notification 100 evidence [103,104]+[112,112], left "stays open"; proactive 116 t_appear=t_ready=121 (120 still flat), +WAIT 120, aw [121,123]; notification 124 t_appear 134 (133 neighbour still at margin), no tolerance; recall 140 now asks about the residual shallow lumen; order 140 scoped to the pressure test and sweep, windows [124,128]/[134,136]; recall 148 (right-edge position) deleted — touch marker at 131 s points there; comparison 148 anchored on the round lumen (position + neighbour visibility), aw [148,150]; added proactive 122 (rounder structure stays at the right edge, t_appear 124 / t_ready 125, aw [125,128]) and operation 127 (bring clipped structure back inward, label [133,136]). Codex's deletion of comparison 117 not taken (valid short comparison; recall 140 now scores a different fact). 14 QA; qa_coverage, header.md review table, README updated; errors []; main qa.jsonl 174; page v1796473861-04d9.
+
+2026-12-05 · Video 25 7zLJdQSOFvM marked done (user confirmed). Benchmark video 26 CzLE1i4NSoU (Clarius ultrasound for subclavian central line placement, 201.07 s): aligned frames exported for this video only; 13 segments + captions; videos.jsonl entry (OVL [0,7] title, touch markers [55,56] [66,69] [140,143] [159,161] [169,170], [194,200] end card; narrow tablet ultrasound; no needle; structures not named). tools/qa_author_czl.py → batches/qa_sbs_czl_claude_v1, 13 QA: notification 3 (57 vessel appears t_appear 61; 135 image enlarged t_appear 138; 146 single large round lumen t_appear 153), observation 2 (80 rounded lumen below a bright line; 157 faint horizontal lines inside the elongated lumen), proactive 2 (86 vessel becomes long tube, t_appear 94 / t_ready 98; 152 bright line deep to the lengthwise lumen, t_appear=t_ready 155, aw [155,158]), comparison 2 (105 long tube vs round cross-section, short 21 s; 179 long lumen lost vs present, short 21 s), recall 2 (146 opening bone surface with shadow, long 88 s; 185 first cluster of lumens, long 35 s), multi_event 1 (110 order bone shadow→cross-section→long axis), operation 1 (85 next_move rotate ~90° to long axis, label [90,98]). Checks errors []; qa_coverage set; EXTRA updated; main qa.jsonl 187; status drafted; page v1796475628-c66a.
+
+2026-12-05 · Benchmark video 26 CzLE1i4NSoU Codex review round 1 applied after frame re-check (backup S/v26/qa_author_czl.before_codex1.py): notification 57 WAIT 60 reworded ("darker area, no outlined lumen"); observation 80 → 64 (marker at 66-69 points at the profile), aw [64,65]; operation 85 → 80 (probe already turning at 83-84 s), aw [80,82], labels [83,92]+[98,105]; proactive 86 now asks the first shape (oblique oval, t_appear=t_ready 90, aw [90,100]); order 110 scoped to the three main appearances, evidence [54,54]/[70,80]/[100,105]; notification 135 replaced by operation 136 "reduce depth" (depth 7→5.8→4.8 cm at 137-139 s), label [138,139]; recall 146 scores only the shadowing (marker at 55-56 points along the surface); notification 146 WAIT 152 reworded, aw [153,154]; proactive 152 / observation 157 separate the upper oval (internal lines, aw [157,158]) from the broad dark band beneath (bright deep margin); comparison 179 now outline clarity, not "lumen lost"; recall 185 now the 147 s flattening and reopening (gap 36); added observation 137 (wide oval left of rounder profile) and order 158 (pair → dominant round → oval + dark band). Segment/caption text for 135-186 s updated to match. 15 QA; qa_coverage, header.md review table, README updated; errors []; main qa.jsonl 189; page v1796476221-dae6.
+
+2026-12-06 · Video 26 CzLE1i4NSoU marked done (user confirmed). Video 27 OKtdZVXtZ0M (occipital / medial branch block, 240.66 s): aligned frames exported and reviewed; skipped with user approval (small low-contrast tablet ultrasound of flat muscle layers, needle only faintly at 55-62 s, no injectate or anatomical events); skip_reason in video_order.jsonl. No QA written.
+
+2026-12-06 · Benchmark video 28 VvOMojTqv04 (Clarius lung ultrasound by zones, 245.98 s): aligned frames exported for this video only; 16 segments + captions (zone diagram 30-37 s kept as slide content); videos.jsonl entry (OVL [0,7] title, touch markers [46,52] [55,59] [86,87] [113,117] [125,132] [150,152] [200,203] [210,213], [239,245] end card; structures described, not named). tools/qa_author_vvo.py → batches/qa_sbs_vvo_claude_v1, 10 QA: notification 2 (40 first shadows t_appear 42 onset_tol 1; 195 uniform grey tissue on the back t_appear 199), observation 1 (72 fainter parallel line below the bright line), comparison 1 (101 bright line deeper with repeated lines, short 22 s), proactive 1 (141 shadows return: two with a bright line, t_appear 145 / t_ready 146), multi_event 3 (176 side-scan order; 237 back-scan order; 225 count of near-blank images = 3), operation 1 (178 next_move: patient sits up for the back zones, label [182,199]), recall 1 (188 zone diagram: six zones, two on the back, long 151 s). First check error (count evidence at qt 238) fixed by moving the count to 225. Checks errors []; qa_coverage set (markers point at nearly every finding); EXTRA updated; main qa.jsonl 199; status drafted; page v1796560425-d9d9.
+
+2026-12-06 · Benchmark video 28 VvOMojTqv04 Codex review round 1 applied after frame re-check (backup S/v28/qa_author_vvo.before_codex1.py): notification 40 now "a distinct downward shadow" (only one column clear at 42 s), aw [42,45]; observation 72 kept; comparison 101 deleted (probe position changes at 95-98 s); proactive 141 WAIT reasons reworded, aw [146,149]; side-scan order 176 deleted (both states marked before the query); operation 178 deleted (not image-driven, §2.5); diagram recall 188 deleted (slide, not ultrasound, §2.2); notification 195 now the lower-right bright band at 199 s, aw [199,199]; count 225 reworded without a cause; back-scan order moved to 209 s, evidence [204,204]+[206,208], aw [209,209]; added comparison 144 (deep arc shortens, gap 3 s) and recall 204 (residual patch at the upper right at 197 s, gap 7 s). Segment/caption text for 98-104, 125-145 and 199-205 s corrected. 8 QA; qa_coverage (operation 0), header.md review table, README updated; errors []; main qa.jsonl 197; page v1796569470-f882.
+
+2026-12-06 · Video 28 VvOMojTqv04 marked done (user confirmed). Benchmark video 29 YYk6NP0n6Cs (Clarius vein identification for line placement, upper arm, 392.49 s): aligned frames exported for this video only; 14 segments + captions (colour Doppler segments tagged 'color'); videos.jsonl entry (OVL [0,6] title, touch markers [52,58] [98,102] [108,112] [121,125], menus [161,162] [229,230], frozen measurement [285,321], [385,392] end card; lumens not named artery/vein). tools/qa_author_yyk.py → batches/qa_sbs_yyk_claude_v1, 11 QA: operation 2 (59 reduce depth, label [64,65]; 158 switch on colour Doppler, label [161,176], aw [158,160]), comparison 2 (75 lumens larger after depth change, short 24 s; 195 colour box moved right, short 6 s), observation 2 (90 bright tissue beside the small lumen, larger dark area to its right; 188 red colour intermittent), proactive 1 (168 first colour in the small left lumen, red, t_appear 175 onset_tol 1 / t_ready 176), notification 1 (199 blue fills the larger lumen, t_appear 204), multi_event 1 (250 order depth → colour → greyscale), recall 2 (260 red next to the bright tissue, long 74 s; 380 initial depth 3.7 cm, long 329 s). First-run errors (operation aw lengthened; observation qt outside evidence) fixed. Checks errors []; qa_coverage set; EXTRA updated; main qa.jsonl 208; status drafted; page v1796569795-8272.
+
+2026-12-06 · Benchmark video 29 YYk6NP0n6Cs Codex review round 1 applied after frame re-check (backup S/v29/qa_author_yyk.before_codex1.py): operation 59 evidence + [59,59]; comparison 75 kept (note reworded); observation 90 → 48 (before markers 52-58), evidence [43,48], aw [48,51]; operation 158 reworded (check flow in the small lumen); proactive 168 WAIT added at 175, onset_tol removed; observation 188 → 186 scoring intermittent + red; comparison 195 reclassified as operation 188 (move colour box right, label [190,195]); notification 199 t_appear 204 → 205 with WAIT at 204, aw [205,208]; order 250 narrowed; recalls 260 (duplicate) and 380 (depth readout, §2.2) deleted; recall 350 added (deep curved interface at 334-336 s, gap 14 s). Segment/caption text for 191-229 and 322-337 s corrected. 10 QA; qa_coverage, header.md review table, README updated; errors []; main qa.jsonl 207; page v1796581237-04ff.
+
+2026-12-06 · Video 29 YYk6NP0n6Cs marked done (user confirmed). Benchmark video 30 TlckvYhqaFE (Toshiba full abdominal scan, US main + operator inset, 898.13 s): aligned frames exported for this video only; 24 segments + captions (caption block re-indexed after splitting 192-334 s); videos.jsonl entry (OVL trackball pointer [46,80] [176,190] [522,529] [585,598] [634,639] [709,712] [719,720], field-of-view outlines [546,551] [572,572] [653,654]; structures described, not named). tools/qa_author_tlc.py → batches/qa_sbs_tlc_claude_v1, 8 QA: observation 3 (44 long deep tube with a branch, aw [44,45]; 170 round lumen with a thick bright rim, aw [170,173]; 848 Y-shaped dark branching tube), recall 1 (140 bright wavy line with dark shadowing, long 40 s), proactive 1 (398 oval organ's bright irregular centre, t_appear 406 / t_ready 407), comparison 1 (556 field narrowed to a trapezoid, short 11 s), multi_event 1 (560 order tube → oval organ → narrowed field), notification 1 (880 oval organ, t_appear 885 onset_tol 1). Checks errors []; qa_coverage set (operation 0; continuous sweep, dim/blank stretches, pointer); EXTRA updated; main qa.jsonl 215; status drafted; page v1796581608-387d.
+
+2026-12-06 · Benchmark video 30 TlckvYhqaFE Codex review round 1 applied after frame re-check (Codex: retain the video; backup S/v30/qa_author_tlc.before_codex1.py): observation 44 → 30 (two channels, evidence [28,30], aw [30,33]); observation 170 answer corrected (bright-rimmed small focus, broader dark spaces beside it); proactive 398 WAIT added at 406; comparison 556 (field narrowing, display change previewed by its outline) deleted and replaced by comparison 414 (oval internal detail less distinct vs 409-410, aw [414,414]); order 560 replaced by two-view order 516 (oval centre → two stacked channels at 504-509, aw [516,519]); notification 880 wording toned down, WAIT 884 reworded; recall 140 and observation 848 kept; recall 367 added (oblique channel at 362-363 s, gap 4 s). Segment/caption text for 12-46, 106-192 and 474-546 s corrected. 9 QA; qa_coverage, header.md review table, README updated; errors []; main qa.jsonl 216; page v1796582025-a26a.
+
+2026-12-06 · Updated progress/benchmark_qa_progress_20261204.md (status as of 2026-12-06: 30/33 videos processed, 19 kept — 16 done, 3 drafted (12, 17, 30) — 11 skipped; main qa.jsonl 216: observation 47, notification 40, comparison 31 (short 21 / long 10), recall 27 (short 12 / long 15), proactive 26, operation 24, multi_event 21; per-video table, skip reasons for 13-27, observations, pending 31-33) and its line in progress/README.md. Filename kept.
+
+2026-12-06 · Benchmark video 30 TlckvYhqaFE marked done in video_order.jsonl (user confirmed); progress doc updated (17 done, 2 drafted). Video 31 WXlavlEFIaU: aligned frames extracted (997 frames) and reviewed; about half slides/diagrams/title cards, ultrasound clips mostly carry red/blue lumen outlines (130-172, 199-222, 526-574, 799-808, 892-897), a mouse pointer, a "BASILIC" label (745-770) and short repeating loops. Only ~4-5 clean items found (two-lumen view 177-184, large lumen collapse 266-268, long double line along the channel 765-766, straight line entering the channel 846-847). Skip proposed to the user; no QA written yet.
+
+2026-12-06 · Benchmark video 31 WXlavlEFIaU skipped with user approval (skip_reason/skip_reason_zh in video_order.jsonl: lecture slides, colour-coded lumen outlines, pointer, BASILIC label, short loops; ~4-5 clean items). Progress doc and progress/README.md updated (31/33 processed, 19 kept, 12 skipped).
+
+2026-12-06 · Benchmark video 32 i73ovcEL3OI drafted (status drafted): aligned frames extracted (1157); ultrasound inset located per second (lower left / lower right / upper right; camera-only stretches listed in the note); overlays = 37 green arrow/circle/star/measurement runs + label bubbles 729, 788-790, 1009 s. Segments (27) and captions added via S/v32/add_seg.py. tools/qa_author_i73.py → batches/qa_sbs_i73_claude_v1: 8 QA (notification 60 colour onset t_appear 65; observation 95 deep bright curve; observation 278 narrow dark tube; multi_event count 645 colour episodes = 2; proactive 975 organ on image return t_appear 982 / t_ready 983; notification 1010 shadow t_appear 1013; comparison 1040 long oval → rounder vs 984-1000, gap 40; recall 1122 red vessel at 1104-1111, gap 11, aw [1122,1125]); qa_coverage, header.md, README; EXTRA updated; main qa.jsonl 224, errors []; page v1796587612-3176.
+
+2026-12-06 · Benchmark video 32 i73ovcEL3OI Codex review round 1 applied after frame re-check (Codex: retain; backup S/v32/qa_author_i73.before_codex1.py): count 645 confirmed (no colour 74-632 s), second episode recorded as 633-642 s; observation 278 → 276 (aw [276,277]); proactive 975 WAIT added at 982, "darker peripheral tissue"; notification 1010 aw [1013,1014], WAITs reworded; comparison 1040 wording (rounder profile, spans less horizontally; no size claim); recall 1122 wording (predominantly red, smaller deeper blue focus); notification 60 wording (blue signal in box). Added proactive 474 (oval left + black space right, t_appear/t_ready 477, aw [477,479]), observation 530 (stacked dark spaces), operation 630 (device: colour Doppler over the deep channel, label [632,635]) and comparison 637 (colour distribution vs 633-634, gap 3). Order item 1131 not used (same target as recall). Segments 362-375/375-482 and 633-643/643-675 adjusted; captions updated. 12 QA; qa_coverage, header.md review table, README updated; errors []; main qa.jsonl 228; page v1796589290-7c8a.
+
+2026-12-06 · Benchmark video 32 i73ovcEL3OI marked done (user confirmed); progress doc and README line updated (32/33 processed, 20 kept, 12 skipped, 228 QA). Video 33 Cg8Mzbc4TBY: aligned frames extracted, overview started.
+
+2026-12-06 · Benchmark video 33 Cg8Mzbc4TBY skipped with user approval (skip_reason/skip_reason_zh in video_order.jsonl: simulator rendering with a 3D probe model; real echo only as stored-loop review panels with spectral Doppler and measurement text). All 33 candidate videos processed: 18 done, 2 drafted (12, 17), 13 skipped; main qa.jsonl 228. Progress doc and progress/README.md updated.
+
+2026-12-06 · Benchmark videos 12 qYM2sft8R2I and 17 ClZOJGWUbKo marked done (user confirmed). video_order.jsonl: 20 done, 13 skipped; progress doc updated.
+
+2026-12-07 · Benchmark videos 12 qYM2sft8R2I and 17 ClZOJGWUbKo: Codex review round 2 applied after frame re-check (backups S/v12/qa_author_qym.before_codex2.py, S/v17/qa_author_clz.before_codex2.py). qYM2 (6 → 7): colour-meaning observation replaced by image-reading observation 85; recall 150 wording; comparison 452 deleted (structure not traceable, labelled region); added proactive 35 (parallel interfaces, t_appear 37 / t_ready 38) and order 71 (interfaces → dark oval, aw [71,73]). ClZO (9): observation 33 descriptive; guide-line notification 45 → device operation (label 48-50); observation 74 evidence [74,74]; control-panel recall 92 replaced by recall of pre-target echoes 23-26 (gap 66). qa_coverage, header.md review tables, README updated; errors []; main qa.jsonl 229; progress doc updated; page v1796598351-4594.
+
+2026-12-07 · Offline VLM baselines on the streaming ultrasound benchmark (229 QA, 20 videos; user chose 3 models). Data converted to the offline_baseline holdout format at `cluster_data/experiments/benchmark_offline/data_v1/` (tasks.jsonl 229: answer_time = answer_window[0], response_group delayed for WAIT-first items 72 / immediate 157; samples.jsonl 411 fixed decision points = 182 annotated WAIT seconds + 229 answer starts; video_map → videos/train_full295; source_qa.sha256). Protocol = previous holdout offline baseline, unchanged code (offline_baseline/run.py, 11 CPU tests pass): 64 frames incl. 4 most recent, WAIT/ANSWER prompt, greedy, max_new_tokens 256, natural replay from query_time each second until ANSWER or answer_time + 30 s, forced answers at answer_time (if WAIT there) and at query_time. Runs (frozen code + run.sh, batch sizes from the earlier A100 probes): qwen35_9b (bs 32), qwen2vl_7b (bs 24), internvl35_8b (bs 12) under `cluster_data/experiments/benchmark_offline/*_f64r4_t256_cap30_bench229_20261207T122112Z/`, chained by `chain_20261207T122112Z.sh` in one held 1-GPU interactive allocation (no sbatch). Shared frame cache `benchmark_offline/frame_cache/`. Benchmark scoring (answer_window timing + Claude key-fact judge) to follow after the runs.
+
+2026-12-07 · Benchmark video 34 agjYuidgF1I (elbow MSK scan, MSK Australia; first of the 10 newly crawled candidates in `video_layout/youtube_discovery/sbs_5kvp5pj5`, processed one by one per user). Video copied (720p H.264) to new dir `cluster_data/videos/benchmark_sbs_extra/` (kept apart from train_full295; benchmark videos stay out of training). `tools/extract_aligned_frames.py` now takes optional video ids and source dir (`python tools/extract_aligned_frames.py <P> <ids,> <src_dir>`; default behaviour unchanged) → frames/agjYuidgF1I (411). videos.jsonl entry (anatomy, source_path, overlays: objectives slide 0-25 s, mouse pointer found by template matching with borderline seconds checked by eye, yellow line 376-386 s; qa_coverage); video_order.jsonl ranks 34-43 registered (34 done, 35-43 pending); 16 segments + captions in claude_segments.py / claude_captions.py. QA by `tools/qa_author_agj.py` → `batches/qa_sbs_agj_claude_v1/` (header.md, README.md): 17 items (obs 3, recall 3, comparison 2, multi 2, operation 2, proactive 3, notification 2), checks errors []. tools/qa_author.py EXTRA + agj → main qa.jsonl 246, coverage_pending {}. Progress doc + progress/README updated. Not yet Codex-reviewed. The offline-baseline data_v1 (229 QA) is unchanged; regenerate before launching if the new videos should be included.
+
+2026-12-07 · agjYuidgF1I Codex review round 1 applied after re-checking every point on the frames (tools/qa_author_agj.py; backup in the session scratchpad): 17 -> 13. Deleted comparison 104, notification 250 (brightness-only fade), recall 300 (pointer had marked the circle), recall 395 (repeat); order 395 replaced by a reverberation notification at 313 (Codex: one of the two). Observation 210 -> 196 and 280 -> 269 (pointer before the query), proactive 260 t_ready 263 + boundary question, proactive 314 t_ready 321 window 321-322, operation 186 label 188-191, wording fixes (no gel / 'rounder' / relative-time anchors). Outro [396,410] added to the video's overlays; qa_coverage rewritten; batch header has the Codex table. Main qa.jsonl 242, errors [], coverage_pending {}; progress doc updated (video 34 done).
+
+2026-12-07 · Benchmark video 35 3KU5M5DP7n8 (Gulfcoast gallbladder tip). Copied to videos/benchmark_sbs_extra/, aligned frames (158). Machine Pointer mode: moving white pointer located per second on the 720p frames (threshold + template matching, checked by eye) at 31-43, 65-67, 85-88, 92-106, 113-114, 121-133 s → overlays with title/presenter 0-17 and outro 146-157 s (pointer resting below the sector or parked on the rim at 68-84 s not counted). 14 segments + captions; videos.jsonl entry with qa_coverage (all 7 types short, reasons given). QA by tools/qa_author_3ku.py → batches/qa_sbs_3ku_claude_v1/: 6 items (obs 2, comparison 1 long, multi 1 count, proactive 1, notification 1), errors []. tools/qa_author.py EXTRA + 3ku → main qa.jsonl 248, coverage_pending {}. Progress doc updated. Not yet Codex-reviewed.
+
+2026-12-07 · 3KU5M5DP7n8 kept (user) and Codex review round 1 applied after re-checking the frames (tools/qa_author_3ku.py): 6 -> 6. Observation 25 asks shape/echoes, proactive 82 t_appear 89 / t_ready 91 / window 91 (pointer from 92 s), count 120 reworded, observation 140 -> proactive 135 (t_ready 138, evidence [136,138] because evidence may not end after t_ready), comparison 144 deleted, recall 119 (shadow at 117 s) added; 'Now:' kept in the notification answer for consistency. qa_coverage rewritten, batch header has the Codex table. Main qa.jsonl 248, errors [], coverage_pending {}; progress doc updated (video 35 done).
+
+2026-12-07 · Benchmark video 36 n1mBWAfssWU (Clarius distal biceps, ventral) skipped by the user: red touch marker on the ultrasound image at 49-294 s (colour-detected per second, checked by eye), leaving 1-2 weak items under the current overlay/leak rules. Relaxing the rule for pointer-type cues (evidence may overlap, asked feature must not be the marked one, items tagged) was proposed and not adopted for now. video_order.jsonl status skipped with reasons; progress doc updated. Frames extracted (303) are kept.
+
+2026-12-07 · Benchmark video 37 BFYTQ2LQhQo (Clarius lower-extremity DVT). AV1 source transcoded to H.264 (libx264 crf 18) in videos/benchmark_sbs_extra/, aligned frames (324). Tablet screen composited at a fixed position; orange touch marker found per second by eye at 103-104, 107-109, 118-120, 217-218, 232-234, 250-251 s → overlays with title 0-7, captioned example 270-279 and outro 316-323 s. 18 segments + captions; videos.jsonl entry with qa_coverage. QA by tools/qa_author_bfy.py → batches/qa_sbs_bfy_claude_v1/: 7 items, one per type (two flattening episodes of the larger dark ovals at 160-163 / 181-185 s used for notification, operation label and count), errors []. tools/qa_author.py EXTRA + bfy → main qa.jsonl 255, coverage_pending {}. Progress doc updated. Not yet Codex-reviewed.
+
+2026-12-07 · BFYTQ2LQhQo Codex review round 1 applied after re-checking the frames (tools/qa_author_bfy.py): 7 -> 7. Observation 95 without the branch; notification 155 / count 188 reworded to marked flattening (evidence [158,160] and [[158,164],[179,186]]); operation 179 deleted (action not visible); recall 200 arrangement softened; proactive moved to qt 221 (deep edge, WAIT 221-224); comparison 247 deleted (baseline had dark spots) → observation 247; recall 214 added (evidence [212,213]). 'Now:' kept. qa_coverage rewritten, batch header has the Codex table. Main qa.jsonl 255, errors [], coverage_pending {}; progress doc updated (video 37 done).
+
+2026-12-07 · Benchmark video 38 uGVotAFk3uY (Gulfcoast gallbladder via the kidney). Copied to videos/benchmark_sbs_extra/ (H.264 720p, 24 fps), aligned frames (156). No pointer/marker on the image; overlays title + name banner 1-17 and flame transition + outro 126-155 s. Two short scans (36-92 s, 93-122 s; different patients/machines). 19 segments + captions; videos.jsonl entry with qa_coverage. QA by tools/qa_author_ugv.py → batches/qa_sbs_ugv_claude_v1/: 8 items (obs 2, proactive 2, notification 2, recall 1, count 1; no comparison/operation, reasons in qa_coverage), errors []. tools/qa_author.py EXTRA + ugv → main qa.jsonl 263, coverage_pending {}. Progress doc updated. Not yet Codex-reviewed.
+
+2026-12-07 · uGVotAFk3uY Codex review round 1 applied after re-checking the frames (tools/qa_author_ugv.py): 8 -> 8. Observation 44 asks edge/centre (no organ name); proactive 46 window 50-51; observation 63 reworded; notification 64 replaced by comparison 56 (sac compact at 50-51 vs longer/curved at 54-56 s, same sweep); count 92 counts stretches separated by the oval structure; proactive 106 asks for a traceable cavity, WAIT 107-108 neutral; notification 114 wording unified; 'Now:' kept. qa_coverage updated, batch header has the Codex table. Main qa.jsonl 263, errors []; progress doc updated (video 38 done).
+
+2026-12-07 · Benchmark video 39 PHcS5lpftaY (Clarius DVT compression, 84 s) skipped by the user: AV1 transcoded to H.264 and frames extracted (84), but only ~41 s of ultrasound, near-continuous probe movement (view changes every 1-3 s, compressions not separable from movement), small low-contrast tablet image. video_order.jsonl status skipped with reasons; progress doc updated.
+
+2026-12-07 · Benchmark video 40 xuIcltzKkSY (Clarius gallbladder). Copied to videos/benchmark_sbs_extra/ (H.264 720p), aligned frames (106). Phone screen composited at a fixed position; orange touch marker per second by eye at 28-30, 36-38, 42-45, 59-60 s, mode menu at 78 s → overlays with title 0-9 and outro 98-105 s. 18 segments + captions; videos.jsonl entry with qa_coverage. QA by tools/qa_author_xuc.py → batches/qa_sbs_xuc_claude_v1/: 9 items (obs 3, notification 2 incl. colour onset at 80 s, operation 1 = colour box moved over the sac at 84 s, recall 1, proactive 1, order 1), errors []. tools/qa_author.py EXTRA + xuc → main qa.jsonl 272, coverage_pending {}. Progress doc updated. Not yet Codex-reviewed.
+
+2026-12-07 · xuIcltzKkSY Codex review round 1 applied after re-checking the frames (tools/qa_author_xuc.py): 9 -> 10. WAIT reasons of proactive 46 / notification 50 reworded (no recognisable elongated outline, 52 s blurred dark area); operation 83 op_kind device, question without left/right; observation 86 softened; order 88 options made distinct; comparison 57 added (cavity long/steep at 55-56 s vs shorter/near-horizontal at 57 s). qa_coverage and batch header updated. Main qa.jsonl 273, errors []; progress doc updated (video 40 done).
+
+2026-12-07 · Benchmark video 41 2nyZ-As-Mfs (infraspinatus / glenohumeral, AV1 → transcoded to videos/benchmark_sbs_extra/, 169 aligned frames) skipped with user approval: coloured structure labels cover both main views (31-36, 45-56, 77-82, 93-95, 116-118 s) plus a probe-position bone diagram at 45-82 s; the rest is similar layered muscle texture with few onset events. skip_reason(_zh) in video_order.jsonl; progress doc 41/43 (kept 25, skipped 16).
+
+2026-12-07 · Benchmark video 42 mpFGdgvzKAI (Clarius distal biceps lateral, copied to videos/benchmark_sbs_extra/, 137 aligned frames) skipped with user approval: red touch marker on the image at 49-57, 59-88, 100-128 s (per second by eye), only 58 and 89-99 s marker-free, nearly a single view. Progress doc 42/43 (kept 25, skipped 17).
+
+2026-12-07 · Benchmark video 43 7TT1lTv83Fc (Stanford Medicine 25 bedside gallbladder, H.264, copied to videos/benchmark_sbs_extra/, 227 aligned frames). Initially suggested skip (small fan); after checking 720p source frames per second (fan x 870-1190, y 195-445) the user chose to try. Overlays: name caption 2-6, yellow "Liver" arrow 138-146 (per-second colour check), outro 211-226. 17 segments + captions; videos.jsonl entry with qa_coverage. QA by tools/qa_author_7tt.py → batches/qa_sbs_7tt_claude_v1/: 9 items (notification 2, observation 3, proactive 1, comparison 1 long, recall 1 long, order 1; no operation), errors []. EXTRA + 7tt → main qa.jsonl 282, coverage_pending {}. All 10 newly crawled videos processed (43/43: kept 26, skipped 17). Not yet Codex-reviewed.
+
+2026-12-07 · Offline VLM baselines re-targeted to the 282-QA main set (user chose option 1). New holdout `cluster_data/experiments/benchmark_offline/data_v2/` built with the same conversion as data_v1 (tasks 282: immediate 191 / delayed 91; samples 522 = 240 WAIT + 282 ANSWER; video_map 26 videos, 6 from videos/benchmark_sbs_extra/; source_qa.sha256). data_v1 and the bench229 run dirs (never run) kept for provenance. New run dirs `*_f64r4_t256_cap30_bench282_20261207T195310Z/` (same frozen code, code.sha256 verified, run.sh pointing at data_v2), chained by `chain_20261207T195310Z.sh`, started via srun --overlap in held allocation 5993538 (A100, ends ~04:38). Video 43 not yet Codex-reviewed; items changed later will be re-run.
+
+2026-12-07 · Offline baselines switched to 128 frames per decision (user: 120 uniformly sampled past frames + 8 most recent seconds; --frames 128 --recent 8) and maximal batch size. The f64r4 bench282 chain was stopped (step 5993538.0, still in video decoding, no GPU inference; frame_cache now complete for 26 videos). New run dirs `*_f128r8_t256_cap30_bench282_20261207T195831Z/` (same frozen code, run.sh: --frames 128 --recent 8, labels *-offline-f128r8). Batch probe at 128 frames (worst case: t=600 s prompt, forced 256 new tokens) running in allocation 5993538 via a copy of probe_batch.py with --frames/--recent (session scratchpad probe128/); batch sizes to be set from it.
+
+2026-12-07 · 128-frame batch probe on A100 80GB (worst case ~600 s prompt, 256 forced tokens): qwen35_9b 9,270 prompt tokens, bs 20 peak 69.5 GiB (0.40 prompts/s; bs 24 OOM); qwen2vl_7b 11,450 tokens, bs 20 peak 63.4 GiB (0.43/s; bs 24 OOM); internvl35_8b 33,967 tokens, bs 6 peak 67.4 GiB (0.12/s; bs 8 OOM). Throughput saturates near these sizes. Probe JSONs copied to each run dir as batch_probe.json. f128r8 run.sh defaults set to BS 20 / 20 / 6; chain `benchmark_offline/chain_f128r8_20261207T195831Z.sh` started in allocation 5993538 (srun --overlap) at ~21:08; first check: GPU 100 %, 70 GiB used (qwen35_9b replay pass).
+
+2026-12-07 · f128r8 chain fix: qwen35_9b at bs 20 OOMed after 120 calls in the real run (10 GiB reserved-but-unallocated, fragmentation from varying prompt lengths; the probe repeats one prompt), and the chain had moved on to qwen2vl_7b (also logging allocator OOM retries). Step 5993538.4 cancelled. run.sh now exports PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True and defaults to bs 16 / 16 / 4 (probe: bs 16 gives 0.39 vs 0.40 prompts/s for qwen35_9b, 0.42 vs 0.43 for qwen2vl_7b); stray lines removed from chain_f128r8_20261207T195831Z.sh. Restarted ~21:14 with --resume (qwen35_9b reuses its 120 cached calls; qwen2vl_7b's 80 calls also kept). 21:19: qwen35_9b 200 calls, no OOM, 66 GiB.
+
+- 2026-12-07 23:35 — benchmark offline f128r8 bench282：qwen35_9b 跑完（282 题，1918 次调用，耗时 3778 s，峰值显存 62 GiB，无 OOM）；qwen2vl_7b 进入第 3 轮强制作答（约 224/324）；internvl35_8b 尚未开始。仅检查进度，无代码改动。
+
+- 2026-12-07 23:45 — offline_baseline/run.py 新增 `--protocol {replay,full}`，默认 replay（用户指定的评测流程）：从 query_time 逐秒回放到第一次作答或 answer_time+30s；提前作答 → 在 answer_time 补一次强制作答作为评分答案；answer_time 到 +30s 之间作答 → 按时/延迟，立即停止；窗口内未作答 → never。去掉了固定决策点（原第 2 阶段）和 query_time 强制作答。full 保留旧行为。新增 test_run.py::test_replay_protocol，12 个测试全过。改前备份：scratchpad/run.py.before_replay_protocol。新代码在 internvl35_8b_f128r8 启动前装入其 code/ 并更新 code.sha256。qwen35_9b / qwen2vl_7b 已按 full 跑完（是 replay 的超集），之后用 `--resume --protocol replay` 只补提前作答题在 answer_time 的强制作答（qwen35 需补 44 次），等 InternVL 跑完再做，避免同卡抢显存。
+
+- 2026-12-07 23:48 — qwen2vl_7b f128r8 跑完（full 协议，2194 次调用，4720 s，峰值显存 56 GiB）。internvl35_8b 22:37Z 启动，config 确认 protocol=replay，bs 4 无 OOM，约 5.4 s/调用。仅检查进度。
+
+- 2026-12-08 00:0x — 用户决定：replay 协议的时机按 answer_window 判定（早于窗口 = early，窗口内含端点 = on_time，窗口后到 answer_time+30s = late，之后 = never）。run.py 新增 window_timing()，replay_rows 输出加 answer_window 字段；test_run.py 的 task() 加 answer_window，12 个测试全过。data_v2 全部 282 题的 answer_window[0] == answer_time，窗口最长 11 s，因此提前作答的判定界线和 +30s 截止点都不变。新代码装入 internvl 的 code/（正在跑的进程不受影响，跑完后用 --resume 重新生成结果，不产生新调用）。
+
+- 2026-12-08 00:45 — internvl35_8b replay 进度：378 次调用，第 1 轮（query_time）282 次用了 52 min（约 10–11 s/调用，bs 4，显存 70 GiB，无 OOM）。第 1 轮只答了 130 题（immediate 111 / delayed 19），其余 248 次全是纯 "WAIT"（无解析问题）；剩 152 题在等，最多还有 5116 次调用。按 10 s/调用，分配剩余 3h56m 跑不完，需用户决定。仅检查进度。
+
+- 2026-12-08 10:40 — 分配 5993538 已到期（约 04:38），internvl35_8b 回放被中断：1112 次调用已写入 calls.jsonl（可完整解析），138 题已作答，约 144 题仍在等（第 6–7 轮）。无 OOM。续跑需要新的 1-GPU 分配 + `--resume`，等用户批准。两个 Qwen 的 replay 补算和 InternVL 结果重生成也待新分配。
+
+- 2026-12-08 ~10:50 — 用户要求试 lrz 分区：`salloc --no-shell -p lrz-hgx-h100-94x4 --gres=gpu:1 --cpus-per-task=16 --mem=128G --time=2-00:00:00`，作业 5997374 提交成功（账号可用 lrz 分区），目前 PENDING (Priority)。拿到后先补两个 Qwen 的 replay 强制作答，再 `--resume` 续跑 internvl35_8b。
+
+- 2026-12-08 ~11:00 — 用户认为 2 天上限排队慢：`scontrol update JobId=5997374 TimeLimit=12:00:00`（未取消重排，保留排队位置）。中途若到期，`--resume` 续跑。
+
+- 2026-12-08 ~12:30 — 更新 artifact「Streaming Ultrasound Benchmark」（slug a7d39bd1…）：补 6 个新视频（640px/15fps 审阅版 + 帧条）、segments 429、QA 282（来自主集 qa.jsonl / segments_claude.jsonl）；新增「离线 VLM 基线」区块与每题模型回答（qwen35_9b、qwen2vl_7b，时机按 answer_window；提前作答的题暂显示 full 协议在 answer_time 固定点的回答，待补强制作答；InternVL 和语义分待补）；按用户要求加「原始视频（有声）」切换：≤30MB 的原视频 -c copy 重封装，更大的按原分辨率重编码到 <30MB。构建目录：会话 scratchpad/site/。
+
+- 2026-12-08 ~12:40 — 语义评分（Claude 当评判，协议 v2 0–3 分，纯文本盲评，不看模型/时机）：qwen35_9b、qwen2vl_7b 的 592 个评分位去重后 525 条，全部评完。目录 cluster_data/experiments/benchmark_offline/judge_f128r8/（pool.jsonl、refs.json、scores.jsonl、RULES.md、*_graded.jsonl）。第 3 批曾多写一个分数导致 82–101 错位，已按原定分数重写并逐批核对对齐。结果：按时且≥2 qwen35 81/282=28.7%（立即 77/191，需等待 4/91），qwen2vl 53/282=18.8%（52/191，1/91）；按时回答平均分 1.16 / 0.85。提前作答题首答≥2 为 19/48、14/45，几乎全是“无积液/无碎屑”类阴性结论、常见先验（红蓝血流、管壁下压）或带编造时间的通知，可按先验猜中。分数已写入 artifact 构建目录 eval.json 与页面。
+
+- 2026-12-08 12:34 — artifact「Streaming Ultrasound Benchmark」发布新版本 1796729646-b5e6（26 视频 / 282 QA / 两个 Qwen 的时机与语义分）。原始视频（有声）待编码完成后再发一版。
+
+- 2026-12-08 12:48 — artifact 新增「QA 生成流程 / How the QA was built」区块（Claude 1 fps 出题 → Codex 只读复核 → Claude 回帧裁决，含七类题型表；中英双语），发布版本 1796730471-35b0。
+
+- 2026-12-08 12:50 — artifact 改为三个 tab：①QA 生成流程（含详细规则折叠区）②总览（统计数字 + 视频卡片 + 离线 VLM 结果，点视频跳到③）③单个视频与 QA（播放器、时间轴、QA 卡片，顶部有返回和视频下拉切换）。当前 tab 存 localStorage。发布版本 1796730598-e54e；改前备份 scratchpad/index.before_tabs.html。
+
+- 2026-12-08 12:51 — artifact 离线 VLM 结果移到第 4 个 tab「离线 VLM 结果」，总览 tab 只留统计和视频卡片。发布版本 1796730643-dbe8。
+
+- 2026-12-08 ~13:05 — 原始视频：artifact 总容量上限 256 MiB，26 个原片（583 MB）放不下。按用户决定：时长最短的 20 个视频放 720p 有声压缩版（两遍编码，视频 240k + AAC 64k 单声道，scratchpad/make_orig20.py → scratchpad/orig720/），其余 6 个（h14Ee2yAmUU、FpJFkPOfNHM、qYM2sft8R2I、WrsrvingZGI、TlckvYhqaFE、i73ovcEL3OI）只给 YouTube 链接；页面所有视频都加「在 YouTube 打开原片」按钮（从当前播放时间打开）。
+
+- 2026-12-08 13:10 — 20 个 720p 有声版编码完成（共 179 MiB；FgH5RWkhD0g 源为 360p），分 3 批上传到 artifact，同时删除之前上传的 7 个旧原片文件；data.json 只给这 20 个视频设 orig；发布版本 1796731801-bf7a（文件数 75 = 3 个页面/数据 + 52 个审阅版媒体 + 20 个原片）。
+
+- 2026-12-08 ~13:25 — GPU 全满；5997374（lrz H100，salloc --no-shell）仍 PENDING，预计 12-09 17:04 开始，保留不动。经用户同意破例另申请一个 MIG 切片（mcml-hgx-a100-80x4-mig，3g.40gb，8 CPU，64G，4h，-J bench_qwen_mig，salloc --no-shell）专门给 qwen35_9b / qwen2vl_7b 补跑 --resume --protocol replay 的提前作答强制回答；InternVL 仍等 H100。
+
+- 2026-12-08 14:36 — MIG 切片 5998730 已分配（mcml-hgx-a100-020，3g.40gb，4h）。qwen35_9b / qwen2vl_7b 运行目录的 code/ 换成新版 run.py、test_run.py（旧 run.py 备份为 run.py.before_replay），重算 code.sha256。在 5998730 里用 srun --overlap 启动 chain_qwen_forced_20261208T133611Z.sh（BS=4，--resume --protocol replay，日志 logs/run-replay-*.log）。
+- 2026-12-08 14:37 — 登录节点 nohup 挂上 wait_and_launch_internvl_5997374.sh（每 2 分钟查一次 5997374；RUNNING 后 srun --overlap 执行 internvl run.sh --protocol replay BS=4，自动 --resume；输出 wait_and_launch_internvl_5997374.out，日志 internvl…/logs/run-resume-*.log）。若登录节点进程被清理需手动启动。
+
+### 2026-12-08 · 通用视频 Event Retrieval v3 → OVO-Bench 首轮
+
+提交前计划：从原始 Qwen3.5-4B（851bf6e）及 InstructBLIP-Vicuna 初始化，冻结视觉编码器，训练语言模型及短/长 Q-Former。1 fps RGB 256×256，Top-5 历史事件各最多 24 帧，128 long queries，28 帧压为 32 short queries，最近 2 帧直接输入。OneStreamer-Core + BLIP-Live 官方样例原视频按视频划分，12 train / 4 holdout，140 / 34 个决策点。训练集合不含 OVO 标注；对官方 644 个源视频进行了源 ID 精确重叠检查。BLIP 区间取右端观测，首个连续非空区间触发，等待点每段最多 3 个。全参数语言 LR 1e-5、双塔 LR 1e-4，NTP，1×H100，BF16/FLA，BS2 GA2，有效 batch 4，1 epoch / 35 次更新。每轮独立留存 scratch checkpoint，训练进度在 fit/progress.json 和 progress.jsonl；训练日志 logs/train-%j.log。冻结配置、代码、数据摘要、输入校验及测试：/dss/mcmlscratch/04/ge75vid2/haoyu/live-ultrasound-video-understanding/cluster_data/experiments/event_retrieval/general_4b_28plus2_ovo_20261208_0kpfomka/{train.sbatch,code,data/summary.json,train_inputs.sha256,logs/tests.txt}。解析训练 CLI、Slurm test-only、shell 语法、模型/检查点/进度套件 7 通过、1 跳过。此记录为计划，OVO 仍待推理。
+
+训练已提交，Slurm 5998767，提交后观测状态 PENDING (Priority)；run /dss/mcmlscratch/04/ge75vid2/haoyu/live-ultrasound-video-understanding/cluster_data/experiments/event_retrieval/general_4b_28plus2_ovo_20261208_0kpfomka。
+
+OVO 全量数据已核验（644 视频，1,640 条原始标注，12 子任务，共 3,035 个决策点）。官方 scorer 通过全对 100 和全 WAIT 0 两项端点测试。已提交带 afterok 依赖的全量评测数组 5998780（训练 5998767 成功后运行）和 CPU 汇总 5998781（评测数组全部成功后运行）；冻结 ovo.sbatch、score.sbatch 和 eval_inputs.sha256，逐视频 raw 输出与最终 scores.json 位于 /dss/mcmlscratch/04/ge75vid2/haoyu/live-ultrasound-video-understanding/cluster_data/experiments/event_retrieval/general_4b_28plus2_ovo_20261208_0kpfomka/ovo_results。尚无模型分数。
+
+- 2026-12-08 ~14:45 — 用户要求在 MIG 切片 5998730 上继续评测 online VLM（当前 benchmark data_v2，282 题）。挂上 online_baseline/chain_bench282_20261208T134334Z.sh（srun --overlap）：等 Qwen 强制回答链 CHAIN_DONE 后依次跑 Dispider（h480，cap30，输出 online_baseline/dispider_h480_cap30_bench282_20261208T134334Z）和 VideoLLM-online-8B-v1+（h360 s120，cap30，输出 videollm_online_h360s120_cap30_bench282_20261208T134334Z），参数同 holdout16 时；新视频的 2fps384 帧缓存由脚本自动补建。MIG 到 18:36 到期，没跑完的可 --resume。
+
+2026-12-08 · 按用户要求取消通用视频 Event Retrieval 4B 小样本试训 5998767、完整 OVO 推理数组 5998780（0–7）和评分 5998781。取消前均为 PENDING；sacct 确认三个作业均为 CANCELLED、Elapsed=00:00:00，无资源分配、训练更新或模型评分。
+
+- 2026-12-08 ~14:50 — 两个 Qwen 强制回答完成（qwen35 44、qwen2vl 44 次调用；timing 计数与之前一致）。新答案 93 条中 36 条与已评文本相同复用分数，56 条新文本进盲评池（judge_f128r8 pool.jsonl #526–581，refs kind=forced_at_answer_time），全部评完（第二批曾多写一分，已重写对齐）。提前作答题最终质量：qwen35 首答≥2 19/48，answer 时刻再问≥2 27/48（均分 1.25→1.54）；qwen2vl 14/45 → 11/45（0.96→0.87）。eval.json 的 ans_at/s_at 换成正式强制回答。
+- 2026-12-08 14:51 — artifact 发布 1796737867-dd66：Tab 4 加「提前作答的质量」表、更新说明文字。发布时发现线上已有另一处发布的 1796736503-3a4f（重排生成流程、上一题/下一题导航、隐藏片段轨道），已在其基础上合并我的改动，未覆盖；备份 scratchpad/index.live_1796736503.html、index.mine_before_merge.html。
+
+2026-12-08 · 通用视频训练与 OVO 评测分域：原已取消的 general_4b_28plus2_ovo_20261208_0kpfomka 冻结目录迁至 cluster_data/general_video/archive/ 同名目录。历史脚本中的旧绝对路径保留为提交记录；当次未启动、无 checkpoint 或模型成绩。当前入口和可读样本清单见 general_video/README.md。
+
+- 2026-12-08 15:35 — H100 allocation 5997374 开始运行（lrz-hgx-h100-023，12h）。登录节点的 wait_and_launch_internvl_5997374.sh 按计划自动以 srun --overlap 启动 InternVL3.5-8B 续跑（BS=4，--protocol replay，step 5997374.0）；已从 calls.jsonl 的 1112 条缓存恢复，回放从第 5 轮之后继续，日志 internvl…/logs/run-resume-*.log。另一个 job 5998730（MIG，bench_qwen_mig）不动。
+
+## 2026-12-08 · General video · BLIP-Live 2,000 + official val → OVO
+
+Planned submission for `cluster_data/general_video/experiments/event_retrieval/blip2000_q35_4b_28plus2_4eWcd24w/`. Fresh Qwen3.5-4B snapshot 851bf6e8 and trimmed InstructBLIP Vicuna7B Q-Former. Shared causal Event Retrieval, 1 FPS, 0.02 cosine drift with 3-second minimum and two consecutive changes, Top-5 retrieved history, 28 Q-Former recent frames + 2 direct frames. No ultrasound training data or trained parameters. Scratch configuration and checkpoint destination frozen in train.sbatch and env.sh. Single H100, BF16, full language + towers NTP, 2 epochs, microbatch 2, GA 4, tower LR 1e-4, LM LR 1e-5. Optimizer updates planned 2,027 per epoch / 4,054 total. Per-epoch files fit/epoch_NNNN.pt and atomic latest link, flushed fit progress, logs/ scheduler outputs, and independently frozen code under code/. Inputs listed in frozen.sha256.
+
+Pinned Salesforce/BLIP-Live revision 07141106712683783cf2642b1574b979345c6e17, scratch general_video/datasets/blip_live_pilot2000_0714110. Seeded random 2,000 official train rows after filename-based OVO exclusion and holdout content-hash exclusion; all 1,768 official val rows. Downloaded and SHA-256 verified 3,768 MP4s, checked decoded 1 Hz frame timestamps for all. Keep onset of every distinct nonblank caption run as ANSWER; sample silent/held seconds per video for WAIT, keep query time 0. Train 16,215 decisions (7,180 ANSWER); val 14,180 (6,314 ANSWER). Validation for selection only: minimize token-weighted holdout NTP loss, earlier epoch breaks ties. OVO external evaluation uses fixed released probes and official offline scorer (12 tasks / 644 videos / 1,640 rows / 3,035 probes). This does not measure continuous unprompted firing or BLIP PAUC-F. Scripts, syntax, CLI, media audit, manifests, checkpoint and progress logic, all scheduler test-only resource checks verified. No training outcome at plan time.
+Training submitted as 5999306 at 2026-12-08T16:16:02+01:00, run cluster_data/general_video/experiments/event_retrieval/blip2000_q35_4b_28plus2_4eWcd24w/. Scheduler state follows.
+OVO inference array 5999307 after successful training; score 5999308 after inference.
+JOBID STATE NODELIST(REASON)
+5999306 PENDING (Priority)
+5999308 PENDING (Dependency)
+5999307_[0-7%4] PENDING (None)
+
+- 2026-12-08 17:23 CET — 用户要求：scancel 5999306/5999307/5999308（均在排队时取消，GPU 用时 0）。训练改在已持有的 H100 分配 5997374（lrz-hgx-h100-023，到 12-09 03:34）内运行：`srun --jobid=5997374 --overlap -n1 --cpus-per-task=12` 直接执行同一个冻结的 train.sbatch（配置不变：2 epochs、每 epoch 存 checkpoint），作业步骤为 5997374.10，日志 logs/train-5997374-20261208T162313Z.log。checkpoint 按官方 val 的 holdout loss 选择（select.py 不变）。注意：分配只有 128G 内存（原 sbatch 申请 180G）；剩约 10 小时，可能跑不完 2 epoch，没跑完的部分在下一个分配里用 --resume 从最后完成的 epoch 续跑。OVO 推理和评分要等训练完成后再手动启动。
+- 2026-12-08 17:31 CET — 用户要求先定切分方式、暂不训练：scancel 5997374.10（仍在建索引，0 优化步；已建好的视频索引留在 shared_video_indexes，可复用）。改为不训练的切分评测：在 5997374 上用 general_video/segmentation/extract_features.py 给 BLIP 官方 val 全部 1,768 个视频提 1 FPS Qwen3.5-4B mean-pool 特征（与 10 视频对比相同），输出到 cluster_data/general_video/evaluations/blip_val_segmentation_20261208/。然后在 CPU 上运行 general_video/segmentation/evaluate.py：以 val 非空回答连续段作为 GT 事件，扫 Drift（阈值 × 最短时长）、StreamRAG（窗口 × k）和固定时长三种切分，指标为 best tIoU、intact@0.9、purity、起点召回 ±1/±2 s、确认延迟、段/分钟。两套切分实现在 10 个视频上与 comparison.json 逐段一致。
+- 2026-12-08 18:00 CET — 特征提取完成（1,768/1,768，23 分钟，串行版本）。打分完成，结果写入 results.json。发现 BLIP val 的标注基本是稀疏的 1 秒提醒：98,117 秒里只有 7,666 秒非空，按非空连续段算的 span 中位数 1 秒、p90 2 秒。因此 tIoU、purity、intact 这几项只反映段的长短，不能用来判断切分好坏；只有起点召回在相同段密度下比较才有意义。±1 s 召回：每分钟约 10 段时，Drift 0.55、StreamRAG 0.52、固定时长 0.35；每分钟约 14 段时，分别为 0.77、0.75、0.57。确认延迟中位数：Drift 3–5 s，StreamRAG 5–15 s。StreamRAG 的 k 在 0–1.5 范围内几乎不影响结果。10 个视频上的空洞检查：Drift（0.02/3）滑出窗口的帧里有 4.4% 落在未确认的事件中，全部来自 clip06；StreamRAG 为 0。要比较事件的完整范围，需要另找带完整事件区间的标注。
+- 2026-12-08 18:06 CET — 用户决定：第一版训练不使用 event 切分，也不做检索。新冻结目录 cluster_data/general_video/experiments/event_retrieval/blip2000_q35_4b_uniform120_26plus4_VioVesO/，architecture_version uniform120_26+4：最近 30 秒窗口里 T-29..T-4 共 26 帧给 short Q-Former，最近 4 帧直接送入 LLM；窗口之前的历史均匀取最多 120 帧给 long Q-Former，不足 120 帧时全部使用，不足的组位在 cross-attention 之前就被删除，不做 padding。其余设置与 blip2000_q35_4b_28plus2_4eWcd24w 相同：BLIP 2,000 条训练、官方 val、2 epochs、按 val loss 选 checkpoint。general_video/ovo_bench.py 新增均匀历史分支（从 config 读取 history_frames，同一时刻的探针共用一次历史编码），代码已复制进冻结目录。训练在分配 5997374 内用 srun --overlap 运行，日志 logs/train-5997374-20261208T170637Z.log。
+- 2026-12-08 18:14 CET — 用户改为只训 1 个 epoch：停掉仍在建索引的 2 epoch 启动（0 步，输出移到 fit_aborted_2ep_indexing），改 --epochs 1、select.py 只接受 [1]，重新生成校验后重启（step 5997374.20）。设置为有效 batch 8（BS 2 × GA 4），共 2,027 步，每步约 1.5 秒，19:16 训完，随后在 val 上算 loss。
+- 2026-12-08 19:20 CET — 用户要求有效 batch 改为 32（BS 2 × GA 16，16,215/32 ≈ 507 步），学习率不变（Q-Former 1e-4，LLM 1e-5，固定）。新冻结目录 blip2000_q35_4b_uniform120_26plus4_ebs32_wfhz9p7N，除 GA 外与 ebs8 run 完全相同。launch_after_ebs8.sh 等 5997374.20 结束、且 ebs8 的 epoch_metrics.jsonl 写出后，自动在 5997374 内启动。ebs8 run 继续保留，作为对照。
+- 2026-12-08 19:35 CET — 用户要求 CPU 用满、评测用大 batch。event_retrieval/train.py 新增 `--prefetch-workers N`，只在 uniform-history 模式下可用：样本准备（读 sqlite、组装张量）在 N 个线程中提前进行，每个任务使用自己的只读连接，输出顺序与串行完全相同。在真实 BLIP 缓存上验证：12 个视频、142 个样本，开启与不开启 prefetch 的结果逐张量相同，准备速度从 16/s 提到 42/s（2.6 倍）。改动只应用于尚未启动的 ebs32 冻结目录：同步了 code/event_retrieval/train.py，train.sbatch 改为 `--holdout-batch-size 16 --prefetch-workers 10`，并重新生成校验。ebs32 与 ebs8 的冻结 train.py 只在 prefetch 部分有差别。holdout loss 按 token 取均值，batch size 不改变它的数学定义。正在算 holdout 的 ebs8 run 未作改动，以确保 checkpoint 正常保存。
+- 2026-12-08 19:35 CET — ebs8 完成（step 5997374.20 COMPLETED）。fit/epoch_0001.pt 为 53.7 GB：language 16.8 GB fp32 + towers 1.5 GB + AdamW 状态 35.4 GB。holdout_loss 1.494，train_loss 1.350；action CE：WAIT 0.37，ANSWER 0.37；holdout answer body CE 1.65。OVO 推理分三次启动：(1) 4 个 overlap step，每个 3 CPU；(2) 8 个 overlap step，每个 2 CPU。这两次都发现所有 step 被绑在同样 2 个 CPU（34,82）上，每个进程约 25% CPU，约 2 帧/s，已停止，完成的视频 json 保留。(3) 19:48 起改用 ovo_then_ebs32_v2.sh：一个 step 持有全部 16 CPU，8 个 shard 用 taskset 各绑 2 个 CPU，速度约 49 帧/s。日志为 logs/ovo-shard*-20261208T184838Z.log。完成后自动跑官方打分，再在同一分配内启动 ebs32（不再限制 cpus-per-task）。
+- 2026-12-08 20:00 CET — 用户要求 OVO 帧特征编码一次、反复复用。general_video/ovo_bench.py 新增持久缓存：每个视频一个 sqlite，路径 cluster_data/general_video/benchmarks/ovo/frame_cache/<encoder snapshot hash>/，identity 包含视频文件、模型快照、预处理版本，以及 PyAV 解码标记。缓存按需增量补帧，每个视频加独占锁。`--no-frame-cache` 可恢复为临时目录。验证：从已完成的视频里取 2 个，开缓存后的推理结果与临时目录版本逐条相同；第二遍不再编码（11.1 s 降到 3.5 s）。已同步进 ebs8 和 ebs32 的冻结 code 并重新生成校验。OVO 在 119/644 处停止后重启（日志 logs/ovo_then_ebs32_v3.log）。已完成的 119+ 个视频这次没有进缓存，会在下次 OVO 评测时补齐。
+
+- 2026-12-08 ~16:45 — 用户问 late 题在 answer 时刻强制回答的质量。两个 Qwen 的 late/never 题在 answer_time 的强制回答取自旧 full 协议调用缓存（mode=forced，模型/输入/贪心解码相同，无需重跑）：77 条，74 条新文本进盲评池 #582–655（refs kind=forced_at_answer_time_late/_never），全部评完并核对对齐。约定：被截断的'... appears at'句给 1 并标记。结果：qwen35 late 8 题 强制≥2 6/8（自然迟到回答 5/8），never 27 题 16/27；qwen2vl late 1/4（自然 0/4），never 7/38（11 条空、16 条只有数字或截断）。分数写入 eval.json（ans_fp/s_fp），页面未更新。
+
+- 2026-12-08 16:36 — 用户要把 H100 另作他用：scancel 5997374.0（InternVL 步骤），calls.jsonl 1848 条完整；H100 分配 5997374（lrz-hgx-h100-023，到 12-09 03:34）保留给用户。InternVL 改在 MIG 5998730 上续跑（BS=1，--protocol replay，日志 logs/run-resume-mig-20261208T153635Z.log）。另申请 2 天 MIG 5999437（bench_internvl_mig，预计 19:18 开始），挂 wait_and_launch_internvl_5999437.sh：5999437 RUNNING 且 5998730 已结束后清理末行并续跑。VideoLLM-online 在 MIG 上已跑完（ONLINE_DONE）。
+
+- 2026-12-08 ~17:00 — 在线模型盲评（Claude judge v2，0–3，纯文本，评委看不到模型和时机）。两个在线模型都按 answer_window 重新判定时机。盲评池放在 benchmark_offline/judge_online_bench282/，pool 共 393 条（seed 20261208+4），已全部评完（#59 改判为 1，按最后一条记录为准）。Dispider never 题在 answer_time 的强制回答共 261 条，放在 deferred_dispider_never.json，暂不评。结果如下（主指标 = 准时且≥2，分母 282）：
+  - Dispider：2/282（准时 10 条，均为即时题；≥2 的 2 条）。迟到 8 条中≥2 的 2 条；提前 3 条中≥2 的 0 条；never 261 条。
+  - VideoLLM-online：14/282（191 道即时题全部准时，平均 0.28 分，≥2 的 14 条）。91 道延迟题全部提前：提前回答≥2 的 29/91，在 answer_time 强制重问≥2 的 27/91。
+  - 页面未更新。InternVL 在 MIG 5998730 上续跑，calls 从 1848 增到 1958；5999437 已 RUNNING，watcher 等 5998730 结束后接手。
+
+- 2026-12-08 17:05 — 用户同意让 InternVL 并行跑：
+  - 停止 watcher wait_and_launch_internvl_5999437 和步骤 5998730.6。calls.jsonl 剩 2023 条完整记录。
+  - 剩余 127 题按视频平分成两半，各自剩余调用上限约 1410；分组写在 parallel_split.json。
+  - 两半都从主 cache 拷到 output_A/ 和 output_B/，带 --resume、--protocol replay、BS=1：A（12 个视频）在 MIG 5998730 上跑，B（14 个视频）在 MIG 5999437 上跑。日志在 logs/run-part{A,B}-20261208T160551Z.log。
+  - 新 watcher wait_partA_handover_5999437.sh：5998730 到期且 B 跑完后，A 在 5999437 上续跑。
+  - 另申请 MIG 的 salloc 被权限拒绝，没有提交。
+  - 两半都跑完后合并 calls，再整体 --resume 一次，生成最终输出。
+
+2026-12-08 · Publish shared-Qwen Drift/StreamRAG 10-video comparison Site. Preserved measured boundaries, split embedded MP4s into static assets for hosting. Validated ten records and decoded media during original export. Browser interaction QA not performed. Site project appgprj_6b182c81cf488191bf30c4bfe0a32102.
+
+- 2026-12-08 18:10 — 按用户要求把在线模型加进 benchmark 页面，发布版本 1796749834-2a15。
+  - 在用户自己改过的线上版本 1796743734-ecab 上修改：Tab 4 改成模型卡片，加了评分规则弹窗，改用 Reactive/Proactive 的说法。
+  - eval.json 新增 dispider 和 videollm_online 两个模型（online=true），每题字段 t/timing/ans/s；提前作答的题另有 ans_at/s_at（在 answer_time 强制作答）。分数取自 judge_online_bench282。
+  - index.html 的改动：
+    - Tab 名改为"VLM 评测结果"，标题改为"离线与在线"；
+    - 模型卡片加"离线/在线"标签；
+    - 概述和评测流程里补了在线模型的流式设置。
+  - 用 node 在 DOM stub 里检查，4 张卡片和题型表、提前作答表都能渲染。
+
+- 2026-12-08 ~19:00 — 用户问：4 个模型都在 answer 时刻直接强制作答，回答质量如何。
+  - 取每题在 answer 时刻的回答：
+    - Qwen 优先取 mode=forced 且 current_time==answer_time 的调用（qwen35 有 274 题，qwen2vl 有 277 题）；其余题（qwen35 8 题，qwen2vl 5 题）那一秒正好自然作答，用那句。
+    - 在线模型用 gt_answer：VideoLLM-online 的即时题用它在提问时刻的回答（这类题的提问时刻就是 answer 时刻），延迟题用在 answer 时刻的强制回答；Dispider 用 answer_time 之后第一个 16 秒决策点的回答，没触发就强制作答。
+  - 共 1128 条。约 1050 条按 (qa, 文本) 匹配复用已有评分；20 条空回答记 0 分；484 条新文本放进 judge_forced_at_a/ 盲评（seed 20261208+6），全部评完。结果在 judge_forced_at_a/results.json。
+  - 平均分 / ≥2 题数（共 282 题）：qwen35 1.22 / 132；qwen2vl 0.78 / 71；dispider 0.69 / 54；videollm_online 0.43 / 41。
+
+- 2026-12-08 19:20 — 用户要求加跑 Streamo-3B（CVPR 2026，JiaerX/Streamo_3B，基座 Qwen2.5-VL-3B）。
+  - 权重下载到 hf_cache，snapshot 2a26e7c6。
+  - 新增 online_baseline/streamo_run.py，按官方 inference.py 的循环实现：
+    - 每秒一轮 user 输入 `<rs-(r+1)s>` 加一帧，问题挂在 query_time 那一轮，提问之前的轮次直接填 </Silence>、不调用模型；
+    - system prompt 与官方一字不差，MIN/MAX_PIXELS=3136/100352，greedy 解码，最多 256 token；
+    - 用 vLLM 0.30（ultrasound env），开 prefix caching，8 个任务一起前进。
+    - 历史为提问前 120 秒，不滑窗；自然决策一直跑到 answer_time 及之后第一次作答，或到 answer_time+30。
+    - 如果 answer_time 那一秒没作答，就预填 </Response> 强制作答一次（不写进历史）。帧取自共享的 2 fps/384 缓存。
+  - 用假模型在 CPU 上测过 never/early/on_time/late 四种路径，图片数与 prompt 里的占位符一致。
+  - 挂了 watcher online_baseline/chain_streamo_after_internvl.sh（输出在 .out），不申请新分配，只用 MIG 5999437：
+    1. 等 InternVL 的 A、B 两半都跑完，合并 calls，整体 --resume 一次，生成最终输出；
+    2. 跑 Streamo smoke（2 个视频×2 题），通过后跑全量 282 题，输出到 streamo3b_h120_cap30_bench282_*。
+- 2026-12-08 19:45–20:15 — 经用户同意，用 `salloc --no-shell` 申请了 MIG 2g.20gb 作业 6000245（mcml-hgx-a100-021，5 小时）专跑 Streamo；InternVL 合并链改为 `chain_internvl_merge.sh`，只用 5999437。
+  - Streamo smoke 修了两个问题：
+    1. vLLM 0.30 的 FlashInfer sampler 需要 nvcc 做 JIT → 设 `VLLM_USE_FLASHINFER_SAMPLER=0`（greedy 解码，不影响结果）；
+    2. 输出全为 "!"：logprob = −ln(151936)，即 logits 全相等。原因是 checkpoint 没有 lm_head（与 embed_tokens 绑定），而 `tie_word_embeddings` 只写在 `text_config` 里，vLLM 读顶层，于是把 lm_head 当成全零 → 新建 `/dss/mcmlscratch/04/ge75vid2/haoyu/models/streamo3b_tied`（权重 symlink + 顶层 `tie_word_embeddings=true`），2+3 测试输出正确。
+  - 前两次 smoke 的错误输出已删除；第三次 smoke（`smoke_streamo_20261208T191003Z`）正常。
+  - 全量 282 题启动：`run_streamo_6000245.sh` MODE=full STREAMS=8。
+- 2026-12-08 21:00 — 释放了 Streamo 的 MIG 6000245。Claude 担任 Judge，给 Streamo-3B 打分。
+  - 评分规则：v2 0–3 分，只看文字，盲评（不知道是哪个模型、什么时机），规则沿用 judge_forced_at_a 的 RULES.md。
+  - 评分池：331 条新文本，种子 20261208+7，对象是自然作答和 answer_time 那一秒的回答。已有分数的文本按 (qa_id, 文本) 直接复用。
+  - 文件：benchmark_offline/judge_streamo/{pool,scores,known_scores,results}.json*。#94 后来改成 1 分（与 #286 同一标准，采用最后一次记录）。
+  - 时机按 answer_window 计：on_time 185，early 75，late 22，never 0。
+  - 准时且 ≥2 分（主指标）：49 题。对照：Qwen3.5 81、Qwen2-VL 53、VideoLLM-online 14、Dispider 2。
+  - answer 时刻的回答：均分 0.81，≥2 分 71 题（即时题 46/191，延时题 25/91）。
+- 2026-12-08 22:00 — 通知题新增"时间声明核对"规则，五个模型统一重算。
+  - 起因：Streamo 的 "Given event occurred between X to Y s" 多数报的是提问前或上一次的事件。例如 agjYuidgF1I/Q13 在 352 s 报 349–351 s（上一次下沉），358 s 真正的事件出现时却是 Silence。
+  - 新规则：凡回复里报了时间，都拿 answer_window ±1 s 核对。
+    - 纯时间戳或模板句：对上记 1 分，对不上记 0 分；
+    - 带事件陈述的句子：对上保持原分，对不上记 0 分（原 3 分改为 1 分）；
+    - 相对时间（"after N seconds"）记 0 分。
+  - Qwen 那种推理长文按最终给出的时间人工核对（6 条）。
+  - 共改了 127 条：1→0 41 条，2→0 38 条，0→1 35 条，2→1 13 条。
+  - 文件在 benchmark_offline/judge_timecheck/（rescore.py、overrides.jsonl、results.json），各 judge 目录的 RULES.md 已追加这条规则。
+  - 新结果：
+    - 准时且 ≥2 分：Qwen3.5 81、Qwen2-VL 52、Streamo 48、VideoLLM-online 14、Dispider 2；
+    - answer 时刻 ≥2 分：Qwen3.5 123、Qwen2-VL 65、Streamo 58、Dispider 54、VideoLLM-online 41。
+- 2026-12-08 22:15 — 页面发布新版本 1796760270-94ba（基于线上 1796749834-2a15）。
+  - eval.json：
+    - 新增模型 streamo_3b，时机按 answer_window 计，提前作答的题带 ans_at/s_at；
+    - 四个已有模型的 s/s_at 按 judge_timecheck 的通知题时间核对规则更新，共改 37 处。
+  - index.html：
+    - 评分规则弹窗里 Notification 部分改为时间核对规则（中英文）；
+    - 协议说明（evP、evSum、evPend）加入 Streamo-3B 和时间核对规则。
+  - 发布前用 node DOM 测试，五张模型卡都能正常渲染。主指标：81 / 52 / 2 / 14 / 48。
+- 2026-12-08 21:05 CET — 配置 ProReady-QA（StreamReady, CVPR 2026；标注 HF shehreen3764/ProReady-QA，CC BY-NC 4.0，仅评测集）。数据在 cluster_data/general_video/benchmarks/proready/：annotations/ 是官方 6 个文件；frames/movienet_frames/ 来自 VStream-QA 的 movienet_frames_online.zip，只解压了 22 个视频。MovieNet 部分 22 个视频、2,679 题、24,678 帧，按 (shot, img) 顺序每张关键帧算 1 秒，帧数与 frames_manifest 逐视频一致。Ego4D 部分等用户的 Ego4D 许可批下来再补，目录需设为仅本人可读。新脚本 general_video/proready_bench.py 做连续回放：从提问时刻起每秒决定一次 WAIT 或 ANSWER，输入与训练一致（最近 30 s 窗口加均匀 120 帧历史），流结束仍未回答的题在最后一帧强制作答；附加官方的 readiness cue；多轮对话里每轮独立评测。帧特征持久缓存在 proready/frame_cache/<hash>/。打分直接调用 StreamReady 的 answers_match 和 compute_ars（ARS、Acc、Acc×ARS）。先在分配 5997374 内，等 ebs32 训练结束后，用 ebs8 epoch 1 做一致性和速度检查。
+- 2026-12-08 21:45 CET — ebs32（BS 2 × GA 16，507 个 optimizer steps，每步约 4.6 s）在 21:21 完成 epoch 1，已保存 fit/epoch_0001.pt。官方 val 14,180 个点上的 holdout_loss 为 1.2276，ebs8 为 1.4940。分项：WAIT 动作 CE 0.326（ebs8 0.374），ANSWER 动作 CE 0.357（0.367），ANSWER 正文 CE 1.347（约 1.65）。按 val loss 选 ebs32。第一次 ProReady 检查因 env.sh 中 TMPDIR 路径过长卡住：DataLoader 传递 fd 时报 AF_UNIX path too long，GPU 0%，已 scancel 该作业步骤 5997374.59。已在 proready_bench.encode_video 中改用 sharing strategy file_system，清掉残缺的缓存后重新运行检查。
+- 2026-12-08 21:50 CET — 按用户要求清理 checkpoint（脚本和逐文件日志在 /dss/mcmlscratch/04/ge75vid2/tmp/claude-4427399/-dss-dsshome1-04-ge75vid2-haoyu-live-ultrasound-video-understanding/d4bc6964-2eea-4ab9-b5f6-e6577a2ddebf/scratchpad/ckclean/clean.py、run.jsonl）。
+  - 删除 overfit 和 smoke 的 checkpoint 文件，共 84 个、317 GB；只删权重文件，日志、结果和代码保留：
+    - ER：v2/v3 overfit、qa97 系列、overfit_qa_v3_10v、h100_joint_smoke；
+    - StreamReady：overfit_* 共 4 个，另加 archived_home 里的 e2e_overfit_3v_retry；
+    - Stage2：overfit_P3、qformer_smoke ×3；
+    - Stage1：smoke_ipc、ddp_smoke_2gpu。
+  - 训练完的模型只保留推理需要的内容：
+    - ER 的 epoch_*.pt：2B ga4 两个 epoch、ga2 的 latest.pt、4B 两个 epoch、9B r64/r128/r256 各两个 epoch、uniform120 4B 的 epoch_0001；
+    - StreamReady 的 checkpoint_*.pth（full_train171 ×2、fresh_* 共 6 个、readiness_isolation_retry、home_offload 里的 e2e_isolation）。
+    - 做法：删掉 optimizer/RNG（StreamReady 只删 optimizer），权重保持 FP32 不变，文件名不变；新文件写好后逐个张量与原文件比对，一致才替换。
+    - Stage1/Stage2 的 HF checkpoint-* 目录里，删掉 optimizer.pt、scheduler.pt、rng_state 和 rank-*.pt，adapter 保留。
+  - 不动的：
+    - general_video 的 ebs8 和 ebs32（用户另一个会话正在用）；
+    - StreamReady 的 holdout 特征缓存（不是模型）；
+    - home_offload/ultraClip；
+    - stage2/assets 里的 bert。
+- 2026-12-08 22:05 CET — ProReady 检查通过（ebs8 epoch 1，视频 tt0100802_0003_0004）。只算第一个 token 的判断与完整 greedy 生成一致，139/139。在 GPU 上直接取帧（GPUFrames）的历史和最近帧张量与 SQLite 版 uniform_history 逐元素相同，回放结果也不变；回放从 9 决策/s 提高到 25 决策/s。启动正式评测：ebs32 epoch 1（按 val loss 选定），ProReady MovieNet 部分 22 个视频，stride 1，3 个 shard 在同一个作业步骤内按 taskset 分 CPU，输出到 $E32/proready/epoch_0001/。
+- 2026-12-08 22:01 CET — checkpoint 清理完成，没有报错。
+  - 删除 overfit/smoke：317.4 GB；
+  - 删除 HF 续训状态：1.65 GB；
+  - 25 个 checkpoint 去掉 optimizer：233.4 GB。12 个 ER、13 个 StreamReady，每个都逐张量比对一致后才替换。
+  - 合计约 552 GB。haoyu/ 目录从约 1.5 TB 降到 930 GB。
+- 2026-12-08 22:05 CET — 新增 event_retrieval/bench_replay.py，用来在 282 题 benchmark 上跑训练好的 Event Retrieval checkpoint。
+  - 回放复用 parallel_replay 的 Video/replay_group：因果事件索引用训练时的 drift 切分，边看边建；训练 run 的 index/ 只读复用，视频文件一致才用。
+  - BenchClock 实现与 online_baseline 相同的协议：
+    - 从 query_time 起每秒决策一次；
+    - 遇到首个 ANSWER，或到 answer_time+30 s，就停；
+    - answer_time 那一秒如果是 WAIT，就做 force_answer；
+    - 提前作答的题在 answer_time 单独再问一次（probe）。
+  - 输出经 common.write_outputs 写成 answers_by_question.jsonl 和 summary.json。
+  - 时钟逻辑已用模拟数据测试通过。
+  - 计划：在 5999437 上跑 ER v3 Qwen3.5-4B 的 epoch 1（full_qwen35_4b_fla_bs_selected_2ep…/evaluation/epoch_0001/fit），等 InternVL 跑完再开始。
+- 2026-12-08 22:04 CET — 启动 online_baseline/chain_er4b_after_internvl.sh（nohup，输出写到 .out）。
+  - 等 chain_internvl_merge.out 里出现 INTERNVL_DONE，再在 5999437 上用 srun --overlap 依次跑：
+    - smoke：3X0o1-V1jtE 的 3 题；
+    - 通过后跑全量 282 题，--videos 8，生成 BS 16，检索 BS 16，max_new_tokens 256，cap 30 s，输出 er4b_e1_cap30_bench282_<ts>/。
+  - 26 个视频中，18 个在该模型的训练集里，2 个在 holdout，6 个是新视频。按约定不拆分结果，只在这里记下。
+- 2026-12-08 22:15 CET — 用户选方案 A：给 StreamReady 三个 full_train171 run 的特征缓存去重（feature_shards/ 和 holdout/feature_shards/，三份各 195 个文件，文件名和大小一致）。
+  - 以 bs64_noTR 为基准，另外两个 run（allpairs_bce1、bs96_block8）逐文件逐字节比对，一致的就换成指向基准文件的硬链接（先建临时链接再 rename，原子替换）；不一致的保留原文件并记日志。
+  - 预计腾出约 61 GB。脚本和日志：/dss/mcmlscratch/04/ge75vid2/tmp/claude-4427399/-dss-dsshome1-04-ge75vid2-haoyu-live-ultrasound-video-understanding/d4bc6964-2eea-4ab9-b5f6-e6577a2ddebf/scratchpad/ckclean/dedup.py、dedup.jsonl。
+- 2026-12-08 22:12 CET — StreamReady 特征缓存去重完成：390 个文件逐字节一致，全部改成硬链接，没有不一致的文件。腾出 65.6 GB，streamready/ 目录从 112 GB 降到 51 GB。
+- 2026-12-08 22:16 CET — 5999437 是 MIG 3g.40gb（只有 40 GB 显存），4B 推理时语言模型按 fp32 加载。因此重启 chain_er4b_after_internvl.sh，全量参数改为 --videos 4，生成 BS 8，检索 BS 8。
+- 2026-12-08 22:35 CET — 用户选定补 Qwen3.5-2B 和 4B 的离线 baseline。
+  - 新建 benchmark_offline/qwen35_{2b,4b}_f128r8_t256_cap30_bench282_20261208T213426Z/：
+    - code/ 从 qwen35_9b f128r8 的冻结代码拷贝，sha 校验通过，与仓库的 offline_baseline/run.py 一致；
+    - run.sh 和 9B 的一样，只换了模型快照（2B 15852e8、4B 851bf6e）和 label；
+    - 协议：replay，128 帧（120 帧均匀取历史 + 8 帧最近），256px，max_new_tokens 256，cap 30 s。
+  - chain_qwen35_2b4b_20261208T213426Z.sh（nohup）的执行顺序：
+    - 等 ER 4B 的 chain 结束；
+    - 在 5999437 上先跑 4B，再跑 2B；
+    - 每个先用 BS 8，失败就用 BS 4 接着跑（resume）。
+- 2026-12-08 22:44 CET — InternVL3.5-8B（f128r8，replay，cap 30）的盲评完成。
+  - 打分池在 benchmark_offline/judge_internvl/：200 条文本，其中 185 条新评（seed 20261208+8），15 条沿用已有分数。
+  - judge_timecheck/allscores.py 加入了 internvl 池，重跑 rescore.py：其他模型的结果不变；InternVL 新增 11 条通知题时间核对改分（10 条 2→0，1 条 0→1）。改动前的文件备份为 *.bak_pre_internvl。
+  - 结果写入 judge_internvl/results.json，每题字段与 eval.json 相同：t / timing / ans / s，提前作答的题另有 ans_at / s_at。
+  - 时机：准时 123、提前 21、迟到 37、never 101。
+  - 主指标（准时且≥2）：45/282（即时题 40、延时题 5）。准时回答平均 1.06 分，分数分布 3/2/1/0 = 17/28/23/55。
+  - 准时≥2 加上提前作答题在 answer_time 重问≥2，共 53；迟到的 37 题中≥2 的有 14 题。
+- 2026-12-08 22:50 CET — ProReady MovieNet 评测完成（ebs32 epoch 1，22 个视频，2,679 题，stride 1，用时约 50 分钟）。官方规则得分：ARS 0.098（早答惩罚 0.111，晚答惩罚 0.988），on-time 5.8%，Acc 1.3%，Acc_e 0.12%。回答时机分布：证据前 2,477，窗口内 148，窗口后 33，到结尾强制作答 21。各任务 Acc：CRR 5.2%、SSR 0.75%、GSD 0.5%、REC 0、CTD 0。结论：当前 BLIP-only 模型几乎总是抢答，回答内容也不符合题型要求，此结果作为基线。结果在 $E32/proready/epoch_0001/scores.json 和 records_scored.json。
+- 2026-12-08 23:00 CET — 用户要求补跑 OVO-Bench 的 ebs32 epoch 1（之前的 OVO 0 分是 ebs8）。在分配 5997374 内运行，使用冻结代码 $E32/code（已通过 sha 校验，含持久帧缓存）；8 个 shard 在同一个作业步骤内用 taskset 各绑 2 个 CPU，完成后自动跑官方离线打分。515 个视频直接复用缓存，其余 129 个编码后写入缓存。输出在 $E32/ovo/epoch_0001/，日志为 logs/ovo_ebs32.log。
+- 2026-12-08 23:10 CET — OVO-Bench ebs32 epoch 1 跑完（22:53–23:10，约 17 分钟）。官方离线打分：3 个组和 Overall 都是 0；3,035 个 probe 中 WAIT 2,359（78%）、ANSWER 676（22%），没有一个回答能解析出选项字母、Yes/No 或数字。与 ebs8 相比，ANSWER 从 453 增加到 676，但输出格式问题没变。OVO 帧缓存现已覆盖全部 644 个视频。
+- 2026-12-08 23:11 CET — ER v3 Qwen3.5-4B epoch 1 的 benchmark 结果。
+  - 全量运行：online_baseline/er4b_e1_cap30_bench282_20261208T214116Z/，1919 次决策，20 分钟跑完，没有报错。
+  - 盲评池：judge_er4b/，267 条文本，其中 265 条新评（seed 20261208+9），2 条沿用已有分数。
+  - 时间核对：没有新增改分，因为这个模型的通知题回答都用“now”表述，不报具体时间。
+  - 时机按 answer_window 判定：准时 213、提前 28、迟到 9、never 32。
+  - 主指标：98/282（即时题 70、延时题 28）。准时回答平均 1.26 分，分数分布 3/2/1/0 = 32/66/40/75。
+  - 准时≥2 加上提前作答题在 answer_time probe≥2，共 114。
+  - 结果写入 judge_er4b/results.json。
+  - 视频重叠只做记录、不拆分：训练集视频上的 208 题中主指标命中 70 题，其余 74 题中命中 28 题。
+- 2026-12-09 00:22 CET — 当前会话在 login-02 上，看不到 chain_qwen35_2b4b 的进程（它可能是在另一个 login 节点上启动的），4B step 5999437.8 仍在运行。为防 chain 已失效，加了一个兜底脚本 benchmark_offline/fallback_2b_*.sh：等 4B step 结束后再等 3 分钟，如果 chain 没有启动 2B，就由它启动（先 BS 8，失败再用 BS 4）。
+
+- 2026-12-09 · Planned general-video OneStreamer 4×5k capacity smoke on existing A100 MIG 3g.40gb allocation 5999437. Frozen run /dss/mcmlscratch/04/ge75vid2/haoyu/live-ultrasound-video-understanding/cluster_data/general_video/experiments/event_retrieval/os5k_q35_2b_mig_gpuadam_BS255X (code/, run.sh, frozen.sha256, data_path, fixture.json, logs/train.log). Fresh Qwen3.5-2B 15852e8c + InstructBLIP Vicuna7B dual Q-Formers, full language/tower GPU FP32 AdamW, frozen vision, BF16 autocast + FLA. 1 FPS uniform120_26+4; new model-specific shared indexes. Four families × 24 training decisions (13 media, max 265 s, 2,153-character answer) and disjoint four holdout decisions from the original split. BS1/GA32, 1 epoch / 3 planned optimizer updates, LR 1e-5 language / 1e-4 towers, one MIG. Validated manifests with production loader, frozen checksums and shell/Python syntax; verified per-update phase/progress and per-epoch scratch checkpoint fit/epoch_0001.pt + latest link. Capacity unverified pending execution.
+- MIG step 5999437.16 started and exited before torch import, 0 updates. Scratch sample selector select.py shadowed Python's standard select module. Renamed it select_fixture.py; no selected data, model code or configuration changed. Retrying same scratch run and allocation; original trace logs/launch16.log.
+- MIG 5999437.17 RUNNING on mcml-hgx-a100-020, os5k_q35_2b_mig_gpuadam_BS255X, frozen run.sh + code, output logs/train.log and fit/progress.json. No optimizer update established at submission.
+- MIG 5999437.17 capacity result: 17 2B input indexes prepared; 1/3 optimizer updates completed (32 accumulated real decisions). During update 2, the forward vocabulary projection in AnswerDecoder.alignment_loss raised CUDA OOM: 970 MiB requested, 414.88 MiB free, 38.73 GiB device usage by this process, 36.44 GiB PyTorch allocated. First update 189.55 s including cold start. No completed epoch, holdout result or checkpoint. Evidence in os5k_q35_2b_mig_gpuadam_BS255X/capacity.json, fit/progress.json, logs/train.log. Same GPU AdamW configuration did not pass.
+- Planned OneStreamer 4×5k general-video activation-checkpoint capacity retest in /dss/mcmlscratch/04/ge75vid2/haoyu/live-ultrasound-video-understanding/cluster_data/general_video/experiments/event_retrieval/os5k_q35_2b_mig_gpuadam_gc_wqhwMb on 1 existing 5999437 A100 MIG. Control os5k_q35_2b_mig_gpuadam_BS255X; same original Qwen3.5-2B 15852e8c, InstructBLIP dual Q-Formers, 1 FPS uniform120_26+4, 17 model-specific cached indexes, identical manifests (13 training media, 96 decisions; 4 disjoint holdout media/decisions), LR 1e-5 language / 1e-4 towers, full GPU AdamW, BF16, BS1/GA32 x 3 optimizer updates, one epoch. Only training change: nonreentrant decoder-block activation checkpointing; backward replay counters, keep child module modes as baseline. Verified baseline and frozen retest checksums, syntax, per-update phase/ETA and scratch epoch checkpoint policy. Frozen settings/code run.sh, code/event_retrieval/train.py; logs/train.log, fit/progress.json, capacity.json. Pending launch.
+- Submitted/running MIG step 5999437.21, os5k_q35_2b_mig_gpuadam_gc_wqhwMb; original control and retest each passed their own checksums. Scratch logs/train.log and fit/progress.json. Capacity pending.
+- MIG 5999437.21 ended CUDA OOM during update 2, output embedding F.linear (970 MiB request, 914.88 MiB free, vs 414.88 MiB free in control). Completed 1/3 optimizer updates; measured 912 forward layer checkpoints and 888 backward layer replays across 24 language blocks. PyTorch allocated high-water mark 36.81 GiB vs 36.44 GiB control. No holdout/checkpoint. Full evidence os5k_q35_2b_mig_gpuadam_gc_wqhwMb/{capacity.json,fit/progress.json,fit/recomputations.json,logs/train.log}.
+- Planned OneStreamer 4×5k general-video 2B GPU AdamW8bit capacity trial in /dss/mcmlscratch/04/ge75vid2/haoyu/live-ultrasound-video-understanding/cluster_data/general_video/experiments/event_retrieval/os5k_q35_2b_mig_adam8_gc_gsOEJb on one existing 5999437 A100 3g.40gb MIG. Control os5k_q35_2b_mig_gpuadam_gc_wqhwMb. Same pretrained 15852e8c Qwen3.5-2B + InstructBLIP dual Q-Formers (full language/towers), 1 FPS uniform120_26+4; reuse same 17 2B indexes and frozen data_path (four families x 24 train decisions, 13 media; 4 decisions and 4 disjoint media holdout), BS1/GA32 x 3 optimizer updates, one epoch. BF16 autocast + FLA + verified language activation checkpointing. GPU-only bitsandbytes 0.49.2 blockwise AdamW8bit, min_8bit_size 4096, no paging, matched AdamW betas/eps/weight decay, LR 1e-5 language / 1e-4 towers. First update checks actual moment dtypes and CUDA residency. Frozen code, hashes, run.sh, logs/train.log and fit/progress.json in same scratch run; verified syntax, checksums, retained per-epoch checkpoint and progress logic. Capacity pending.
+- Submitted/running MIG step 5999437.23, os5k_q35_2b_mig_adam8_gc_gsOEJb, logs/train.log and fit/progress.json. No completed update observed at submission.
+- 2026-12-09 11:15 CET — 按用户要求做新一轮 YouTube 超声视频检索，只取元数据和 storyboard，没有下载视频。
+  - 检索：33 条 yt-dlp ytsearch50 查询，其中 25 条面向“操作+超声同屏”，8 条面向纯超声，共得到 1262 个不重复视频。
+  - 去重：与 videos/*、video_layout 各清单、youtube_discovery 候选和 benchmark videos.jsonl 中的 ID 比对，有 130 个已存在。
+  - 过滤：时长限 60–900 s，标题关键词过滤，剩 788 个候选。
+  - 画面初筛：下载 780 个 storyboard（sb0，160×90），每个视频等距取 10 帧拼成条带，按灰度/彩色像素启发式给出 sbs/us 分数并排序，生成 65 张对照图。
+  - 位置：scratchpad crawl/，包括 pool.jsonl、strips/feat.json、sheets/。
+  - 抽看第 1–12、121–132、301–312 名：同屏或带探头小窗的视频比例较高，排在三百名附近的仍有约四成可用。
+- MIG 5999437.23 completed, 3/3 updates, 96 real training decisions and 4 holdout, all-ANSWER holdout. Full-epoch scratch checkpoint fit/epoch_0001.pt (13,303,228,573 bytes), latest points to it. GPU moments verified 4,195,783,936 uint8 and 819,584 FP32 elements on CUDA, 2,304 layer replays. CUDA peak allocated/reserved 26.298/28.414 GiB vs GC+FP32 AdamW control 36.811/36.889 GiB (control OOM update 2). Update wall times from flushed train-phase timestamps 189.17/14.11/14.53s, cold first update. Train/holdout losses 2.9759/2.5251; capacity fixture only. Evidence os5k_q35_2b_mig_adam8_gc_gsOEJb/{capacity.json,moment_dtypes.json,fit/progress.jsonl,fit/epoch_metrics.jsonl}.
+- 2026-12-09 11:35 CET — 新一轮 YouTube 检索：初筛完成并开始下载。
+  - 用户选择 benchmark 和训练两路都做。
+  - 780 个 storyboard 条带全部人工看过：B（benchmark 候选，操作与超声同屏）115 个，共 464 min；T（训练可用）218 个，共 914 min；X（剔除）447 个。
+  - 结果保存在 cluster_data/video_layout/youtube_discovery/crawl_20261209/，包括 README、screen_decisions.json、bench_ids.txt、train_ids.txt 和 sheets/。
+  - download.sh 以 720p H.264 下载，nohup 在登录节点运行，先下 B 到 bench_media/，再下 T 到 train_media/。没有使用 GPU。
+  - bench_ids 中的视频不得进入训练数据。
+- 2026-12-09 11:45 CET — crawl_20261209 按用户要求改为最高 1080p 下载。
+  - 脚本 download1080.sh，优先 H.264。
+  - B 115/115 已完成，共 5.9 GB：78 个 1080p，30 个 720p（源最高 720p），7 个低于 720p（源本身是低分辨率）。早先因 403 失败的 2 个这次也下载成功。
+  - T 正在下载到 train_media_1080/。
+  - 旧的 720p 目录 bench_media/ 和 train_media/ 已删除；README 已更新。
+- 2026-12-09 — crawl_20261209 benchmark 扩充：完成优先复核挑选。
+  - 115 个 B 候选逐个看 8 帧对照图（scratchpad bsheets），评级 A 44 / B 57 / C 14。
+  - 选出 40 个优先复核视频（A 中去掉 4 个重复主题），合计约 198 分钟。
+  - 结果写入 priority_review.json（全部评级 + 落选理由）和 priority_review.md（入选表）。
+  - 所有 bench_ids 仍不进训练。
+- 2026-12-09 — benchmark 扩充第 44 个视频 wsxXpEBzG6s（Minardi 浅表胸壁），A 类第 1 个。
+  - 视频复制到 videos/benchmark_sbs_extra/，生成 1 fps 对齐帧。
+  - 写入 videos.jsonl（含叠加区间和 qa_coverage）、video_order.jsonl（rank 44）、claude_segments.py / claude_captions.py（25 段）。
+  - 出题脚本 tools/qa_author_wsx.py，批次 batches/qa_sbs_wsx_claude_v1：11 题，自动检查无错误。
+  - 主集 qa.jsonl 282 → 293，原有题目不变。待 Codex 复核。
+  - 同日补充：用 1152×720 原帧复核，修正 Q01 WAIT 理由、Q02/Q04（两缘有窄暗带）、Q05/Q06（41–42 秒亮线主要在左侧、最右缘有一小段）。
+- 2026-12-09 — organ_check（单器官主动描述）试点：A 类前三个视频。
+  - 新增 `cluster_data/benchmark_sbs/tools/organ_check_pilot.py`，输出 `batches/organ_check_pilot_v1/{organ_check.jsonl,check.json}`：3 个任务、9 个发现，自动检查无错误。
+  - 4lbJ6IrgY2Y、_lp1rKuqzsk 已复制到 benchmark_sbs_extra 并抽取对齐帧；还没有写进 videos.jsonl，七类 QA 尚未出题。
+  - 所有发现起点都用原尺寸源帧核对。
+  - BENCHMARK_RULES_en/_zh 新增第 8 节“器官检查轨（试点）”，中英同步；不改动七类题规则，版本号不变。
+  - 回放还不支持一个任务多次输出，暂未改代码。
+  - 同日补充：organ_check 相邻发现的判对窗不得重叠（前一个截到下一个 t_appear 前一秒），规则 8.2/8.4 中英同步更新；wsxXpEBzG6s F1 判对窗 8–11 → 8–10。
+  - 同日：处理 Codex 对 organ_check 试点的复核，逐条用原尺寸帧复查后采纳。
+    - wsxXpEBzG6s 整题退回：22–25 秒 rib/shadow 标签泄露主要发现类别，F4 起点不清；原因记在 check.json 的 rejected 里。
+    - 4lbJ6IrgY2Y：F2 改为 35 秒的新切面关系；范围截到 66 秒，让总结窗避开 70 秒的标签。
+    - _lp1rKuqzsk：范围改为 50–119 秒（标签之后），针 77/78 秒，暗隙 90 秒（措辞收窄，证据 89–90 秒）。
+    - 现为 2 题、4 个发现，自动检查无错误。
+    - 规则第 8 节补充：范围内不得有同类发现的标签；总结窗也要无标签；“出现”类发现要求之前连隐约都没有；证据可以从前一秒开始。中英同步。
+- 2026-12-09 — organ_check 规则定稿（BENCHMARK_RULES_en/_zh 第 8 节重写，中英同步，去掉“试点”字样，版本号不变）。
+  - 新增 8.2 “范围：什么时候开始、什么时候结束”。任务在 scope_end + 3 关闭，不再看视频剩余部分。
+    - 结束条件取最早者：探头离开目标或换器官/卡片；图像丢失 > 5 秒；视频结束（末秒 −3）；总结窗碰到下一个标签。
+  - 计分改为全部任务汇总；正确的名称视为等价，错误的名称算错误陈述。
+  - organ_check_pilot.py 加入 next_label_s、范围 ≥ 30 秒和总结窗无标签的检查；2 题仍无错误。
+- 2026-12-09 — 新增 event_retrieval/organ_check_replay.py（只用于评测，不改动 bench_replay/parallel_replay）。
+  - 每题拆成两个时钟条目：stream 从 scope_start 每秒决策到 scope_end − 1，ANSWER 不停；summary 从 scope_end 开始，到第一次 ANSWER 或 scope_end + 3 为止，不强制作答。
+  - 输出 decisions.jsonl 和 organ_traces.jsonl，供 Claude judge 使用。
+  - 已用真实 VideoClock 加假模型在 CPU 上验证调度（需 PYTHONPATH=StreamReady:results/streamready_e2e_setup/deps）。还没有跑 GPU。
+
+2026-12-09 · ReXSonoVQA sample Site source for private publication (appgprj_6b1961339d6881918d7dae03f05c2f12). Three official kept MCQs and three kept open questions from DVT, gallbladder and upper abdominal scans at upstream c2b931fc; bilingual questions, answers, original sources and six un-cropped time-aligned excerpts. Verified official labels, source offsets, six complete H.264/AAC decodes, duration tolerance 0.15 s and reader JavaScript syntax. Site source under work/sites/rexsono-six, no model training.
+- 2026-12-09 — wsxXpEBzG6s Codex 复核第 1 轮：逐条用 1152×720 原帧复查后，全部采纳。
+  - 7 题同意不改。
+  - 改动：Q02 删去“两缘窄暗带”这一评分点；Q08 要点改为“组织层次消失，只剩顶部横线”；Q09 改到 49 秒提问，判对窗 [49,49]，避开 50 秒的黄圈；Q11 第二个评分点改为“明亮斜面”。
+  - 新增一道 proactive：57 秒提问，t_appear = t_ready = 59 秒，判对窗 [59,60]。
+  - 现为 12 题，qa_coverage 中 proactive 改为 1；主集 qa.jsonl 293 → 294，errors 为空。
+  - header.md 加了复核表。
+  - 备份放在 scratchpad 的 qa/*.bak_pre_*codex1。
+  - review 字段仍为 unverified，留给人工审。
+- 2026-12-09 — 选择题（A–D）试点：wsxXpEBzG6s。
+  - 新增 cluster_data/benchmark_sbs/tools/mcq_wsx.py，输出 batches/qa_sbs_wsx_claude_v1/mcq.jsonl。
+  - 共 10 道，由 12 道开放题去掉 2 道通知题而来。
+  - 正确答案分布为 A3 / B3 / C2 / D2。
+  - 干扰项标明类型：同视频其他时刻（other_time）、左右或前后颠倒（flip）、不存在（absent）。
+  - open_target 等于正确选项的文本，可直接用作开放题的 NTP 目标。
+  - 检查：没有重复选项，选项长度均衡，正确项不是明显最长的一项，errors 为空。
+  - 还没有写进规则，主集 qa.jsonl 不受影响。
+
+2026-12-09 · ReXSono reader Site update for OVO-Bench. Added three Chinese examples for each of the three official task groups, nine time-aligned excerpts with posters, answer reveals, annotation IDs and navigation from the existing reader. Verified nine full H.264 decodes and durations (within 0.12 s), all poster paths, group counts, reference controls and two-way navigation. Site source: work/sites/rexsono-six.
+- 2026-12-09 — 用户确定选择题为开放题的配套版本（同一题号，分开计分）；之前的视频不补，crawl_20261209 新视频按此生成。BENCHMARK_RULES_en/_zh 新增第 9 节，中英同步。
+- 2026-12-09 — benchmark 扩充第 45 个视频 4lbJ6IrgY2Y（SMUG 踝管），A 类第 2 个。按新规则出题：开放题 + 配套选择题，全部在 1920×1080 原帧上核对。
+  - 出题脚本 tools/qa_author_4lb.py，输出到 batches/qa_sbs_4lb_claude_v1/：
+    - 开放题 13 道：observation 4、notification 2、operation 1、comparison 2、recall 2、proactive 1、multi_event 1；
+    - review_flag 两条：Q03（条纹成因）、Q10（可能被猜中）。
+  - 选择题：新增通用模块 tools/mcq_lib.py（含字母均衡、选项长度、缺漏配套题等检查），tools/mcq_4lb.py 生成 mcq.jsonl，共 11 道，A3/B3/C3/D2，errors 为空。
+  - 登记：
+    - videos.jsonl 新增一行（叠加 70–83 秒；光标全程存在，不算叠加；附 qa_coverage）；
+    - video_order.jsonl rank 45；
+    - claude_segments/captions 新增 9 段，segments_claude.jsonl 454 → 463，原有行不变。
+  - 主集：qa.jsonl 294 → 307，原有题目不变，errors 和 coverage_pending 都为空。
+  - 修正：wsx 的 header.md 注明复核表用的是旧题号。
+  - 备份放在 scratchpad 的 qa/*.bak_pre_4lb。
+  - 尚未经 Codex 复核。
+- 2026-12-09 — 4lbJ6IrgY2Y 按 Codex 复核第 1 轮修改，每条都在 1920×1080 原帧上复查（30–31、36–40、66–68、87–89 秒）。
+  - 开放题 13 → 12 道：
+    - 删除操作题和长期回忆（66 秒可猜中）；
+    - 新增条纹出现通知题；
+    - Q07 改为 t_appear = t_ready = 35，判对窗 [35,39]；
+    - 大骨顶通知改为 t_appear 89；
+    - 长期比较的早窗改为 [35,36]；
+    - 去掉“长直线”和“两个骨拱”的说法。
+  - 选择题按 mcq_lib 重写为 9 道，A2/B2/C2/D3。
+  - 同步更新：qa_coverage（operation 0、recall 1、notification 3）、videos.jsonl 的 note、分段描述、header.md 复核表。
+  - 主集 qa.jsonl 307 → 306，errors 和 coverage_pending 都为空。
+  - 备份在 scratchpad 的 qa/*.bak_pre_codex1。
+- 2026-12-09 — benchmark 扩充第 46 个视频 _lp1rKuqzsk（收肌管阻滞，Practical Anesthesia Techniques），A 类第 3 个。全部在 1920×1080 原帧上核对。
+  - 出题脚本 tools/qa_author_lp1.py，输出到 batches/qa_sbs_lp1_claude_v1/：
+    - 开放题 13 道：notification 4、observation 3、recall 2、operation 1（when_to_stop）、comparison 1、multi_event 1、proactive 1；
+    - review_flag 两条：Q05、Q13。
+  - 选择题：tools/mcq_lp1.py 生成 9 道，A2/B3/C2/D2，errors 为空。
+  - 登记：
+    - videos.jsonl 新增一行（叠加 0–4、19–30、33–38、42–49、123–129、145–158 秒；附 qa_coverage）；
+    - video_order.jsonl rank 46；
+    - claude_segments/captions 新增 17 段。
+  - 主集：qa.jsonl 306 → 319，原有题目不变，errors 和 coverage_pending 都为空。
+  - 备份放在 scratchpad 的 qa/*.bak_pre_lp1。
+  - 尚未经 Codex 复核。
+- 2026-12-09 — A 类第 4、5 个视频（XgWN-ACbHPE 腹横肌平面阻滞、8zsVpzMDNg0 桡神经）开始改由子 agent 出题。
+  - 准备：从 crawl_20261209/bench_media_1080 原样复制到 videos/benchmark_sbs_extra/，用 tools/extract_aligned_frames.py 抽取对齐帧（156 / 513 帧）。
+  - 子 agent 安排：
+    - 两个独立的 general-purpose 子 agent，每个只负责一个视频；
+    - 任务说明统一写在 scratchpad 的 qa/SUBAGENT_BRIEF.md；
+    - 每个子 agent 只写 tools/qa_author_<tag>.py、tools/mcq_<tag>.py 和自己的 batches/qa_sbs_<tag>_claude_v1/（header.md、registry.json、codex_prompt.md）。
+  - 共享文件由主 agent 合并：videos.jsonl、video_order、分段、主集、programs.md。
+- 2026-12-09 — _lp1rKuqzsk 按 Codex 复核第 1 轮修改，在 1920×1080 原帧上复查 14–16、45、79–81、87–90、117–120、136–142 秒。
+  - 开放题 13 → 10 道：
+    - 删除针尖到达通知、停针操作题、单个圆形结构主动题；
+    - Q02、Q05、Q06 措辞放宽；
+    - 右深部类圆截面题改为 qt 117、判对窗 [117,118]，只问中心和边缘回声；
+    - 长期回忆删去“到达”。
+  - 选择题 9 → 7 道（A2/B2/C2/D1）。
+  - qa_coverage：operation 0、proactive 0、notification 3。
+  - 主集 qa.jsonl 319 → 316，errors 为空。
+  - header.md 增加复核表。
+  - 本轮复核文本没有覆盖原选择题 Q09–Q12，留待下一轮。
+- 2026-12-09 — 合并两个子 agent 的产出（新增合并脚本 scratchpad qa/merge_registry.py）。
+  - XgWN-ACbHPE：rank 47，17 道开放题、15 道选择题。
+  - 8zsVpzMDNg0：rank 48，23 道开放题、20 道选择题。
+  - 共享文件已更新：
+    - videos.jsonl、video_order.jsonl；
+    - claude_segments/captions：XgWN-ACbHPE 新增 18 段，8zsVpzMDNg0 新增 29 段，captions 共 527 条；
+    - qa_author.py 的 EXTRA。
+  - 主集 qa.jsonl 316 → 356，原有题目 id 全部保留，errors 和 coverage_pending 都为空。
+  - 两份 Codex 复核 prompt 由子 agent 写在各自 batch 的 codex_prompt.md。
+  - 两个子 agent 保留到复核处理完。
+  - 子 agent 任务说明补充了 _lp1rKuqzsk 复核得到的经验：针尖接触、when_to_stop、主动题起点闪现、烧录字幕。
+- 2026-12-09（补记）：merge 之前已把共享文件备份到 scratchpad 的 qa/*.bak_pre_xgw。
+- 2026-12-09 — XgWN-ACbHPE 和 8zsVpzMDNg0 的 Codex 复核第 1 轮已转回各自原来的出题子 agent，由它们对照原帧逐条处理。
+  - Codex 发现选择题有批次层面的猜测线索：
+    - 正确字母按周期循环（xgw 为 ACBD×3，8zs 为 ABCD×5）；
+    - 正确项常是唯一最长项（xgw 11/14）。
+  - tools/mcq_lib.py 因此新增两项批次检查：
+    - 周期为 1–4 的答案字母模式（覆盖超过两轮即报错）；
+    - 非排序题中正确项为唯一最长或最短的比例超过 40% 即报错。
+  - 已有批次重新检查：4lb 和 lp1 通过，wsx（自带构建器）序列 BDACABDCAB、唯一最长 3/9，均无问题。
+- 2026-12-09 — 子 agent 已处理完 XgWN-ACbHPE 的 Codex 复核第 1 轮。
+  - 结果：开放题 17 → 14 道，选择题 15 → 12 道（BDACCBDAADBC），operation 0。
+  - 主 agent 在原帧上抽查两处改过的时间点，与子 agent 一致：
+    - 深线倾斜：46–47 秒水平，48 秒轻度左低，49–50 秒明显；
+    - 暗隙：108 秒出现窄暗隙，109 秒变宽。
+  - 新增 scratchpad qa/unmerge_video.py；merge_registry.py 支持重复合并。用这两个脚本把 xgw 的新 registry 替换进共享文件（备份 qa/*.bak_pre_xgw_r1）。
+  - 8zs 子 agent 处理复核时撞上 5 小时用量上限被中断，额度恢复后已发消息让它从中断处继续。
+- 2026-12-09 — 子 agent 已处理完 8zsVpzMDNg0 的 Codex 复核第 1 轮。
+  - 处理结果：采纳或修改 23 条，删除 1 条（原多普勒模式切换题），新增 1 道操作题（探头离皮后重新贴回）。
+  - 题数：开放题 23 道，选择题 20 道（CADBBDACDACBDACBADBC）。
+  - 76–77 秒 “Low Flow” 已登记为叠加时段。
+  - 主 agent 在原帧上抽查 45–49 秒，与子 agent 一致：46–48 秒探头离开皮肤、只剩混响，49 秒贴回。
+  - 用 unmerge/merge 替换进共享文件（备份 qa/*.bak_pre_8zs_r1）。
+- 2026-12-09 — _lp1rKuqzsk 按 Codex 复核第 2 轮修改，在原帧上复查 78–79、83–85、110–112、143–144 秒。
+  - 开放题 10 → 11 道：
+    - 长期回忆改到 143 秒提问（110 秒针线再现），判对窗 [143,144]，gap 61；
+    - 新增短期比较：针线深端从结构右上方到右侧（qt 85，gap 6）；
+    - 比较题题干限定右侧；
+    - note 和 header 去掉“包绕”“暗环”“探头提起”等过强说法。
+  - 选择题 7 → 8 道（ACDBACCB），按意见修改半对、对象混淆、被题干排除的干扰项。
+  - qa_coverage：comparison 2。
+  - 主集重新合并。备份在 qa/*.bak_pre_codex2。
+- 2026-12-09 — 用户决定：每个视频只做一轮 Codex 复核，处理完就算定稿。
+  - _lp1rKuqzsk、XgWN-ACbHPE、8zsVpzMDNg0 到此定稿，xgw/8zs 已写好的 codex_prompt_r2.md 不再使用（保留存档）。
+  - 两个出题子 agent 释放。
+  - 已写入记忆：qa-claude-generates-codex-reviews 补充“只复核一轮”，新增 subagent-per-video-authoring。
+- 2026-12-09 — 用户把 XgWN-ACbHPE 和 8zsVpzMDNg0 的 Codex 第 2 轮意见贴了回来（第 2 轮 prompt 已在此前发出）。
+  - 照常处理：意见转回原来的出题子 agent，作为最后一轮，处理完即定稿，不再写复核 prompt。
+  - 重点问题：
+    - TAP Q02/MC 有两个选项答对了所问方位；
+    - 桡神经 Q13 改为数混响时段；
+    - 桡神经 Q08 早证据改为 [89,98]。
+- 2026-12-09 — XgWN-ACbHPE 和 8zsVpzMDNg0 的 Codex 第 2 轮意见已由原来的出题子 agent 处理完，两个视频定稿，子 agent 释放。
+  - XgWN-ACbHPE：14 道开放题、12 道选择题（BDACCBDAADBC）。Q02/MC 改为四种形状方向，判对窗等按意见修改。
+  - 8zsVpzMDNg0：23 道开放题、20 道选择题（CADBBDACDACBDACBADBC），非 multi_event 题中正确项唯一最长 4/17。
+    - Q13 改为数混响时段；
+    - Q08 早证据改为 [89,98]；
+    - Q05、Q07 判对窗收短。
+  - 用 unmerge/merge 替换进共享文件（备份 qa/*.bak_pre_xgw_r2、*.bak_pre_8zs_r2）。
+- 2026-12-09 — 开始下一批 A 类视频的子 agent 出题：r8egrNqH2YU（颈动脉/椎动脉多普勒，694 秒，tag r8e）和 sIYPHKlFcwY（锁骨上臂丛阻滞，219 秒，tag siy）。
+  - 已复制到 videos/benchmark_sbs_extra/ 并抽取对齐帧（694 / 219 帧）。
+  - 两个新的 general-purpose 子 agent，使用更新后的 SUBAGENT_BRIEF.md。
+  - 每个视频只做一轮 Codex 复核。
+- 2026-12-09 — sIYPHKlFcwY（tag siy，rank 49）子 agent 出题完成并合并进主集。
+  - 13 道开放题、10 道选择题（BDACDABCDB）。
+  - 待 Codex 复核（只一轮）：Q01、Q06、Q08、Q10 带 review flag，其中 Q08 暗腔起点风险最大。
+  - 备份 qa/*.bak_pre_siy。
+- 2026-12-09 — wsxXpEBzG6s 选择题按 Codex 复核修改（仅一轮，视频定稿）。
+  - 在原帧上复查 8–12、41–48、56–61 秒，Codex 所引的帧依据全部成立。
+  - Q04、Q08 不改；其余 8 题替换半对、被题干排除或缺少异时帧的干扰项；Q07 正确项补上“亮线在两侧继续”。
+  - 正确字母不变，errors {}。
+  - 备份 qa/mcq_wsx.py.bak_pre_codexmcq。
+- 2026-12-09 — r8egrNqH2YU（tag r8e，rank 50）子 agent 出题完成并合并进主集。
+  - 21 道开放题、18 道选择题（BDACCADBADBCDACBDA）。
+  - comparison 2，其余题型均 ≥3。
+  - 待 Codex 复核（只一轮）。
+  - 备份 qa/*.bak_pre_r8e。
+- 2026-12-09 — 用户要求按 crawl_20261209 选中列表连续出题：每个视频一个独立子 agent，同时并行两个。
+  - 本轮：3ILSwhP0oGE（髋前侧 MSK，329 秒，tag 3il）、axb43FislWo（eFAST，769 秒，tag axb）。
+  - 已复制到 videos/benchmark_sbs_extra/ 并抽取对齐帧（329 / 769 帧）。
+  - 每完成一个就合并，再开下一个（Sk28k_od8fk、9R9EDOborTI、…）。
+- 2026-12-09 — r8egrNqH2YU、sIYPHKlFcwY 的 Codex 复核意见已转给各自出题的子 agent（仅一轮，处理完即定稿）。
+  - r8e 重点：Q13 改时点、Q18 的 t_ready 改为 575、Q19 跨切面比较建议删除。
+  - siy 建议删除 Q05（紫点提示）、Q08（暗区早已存在）、Q10（跨切面无法追踪同一边界）。
+- 2026-12-09 — sIYPHKlFcwY 定稿：子 agent 按 Codex 意见处理完毕，子 agent 释放。
+  - 删除旧 Q05（紫点提示）、旧 Q08（暗区早已存在）。
+  - 旧 Q10 长期比较改为 152 秒的当前观察题。
+  - 主动题改为 t_appear 101 / t_ready 104，判对窗 [104,110]。
+  - 结果：11 道开放题、9 道选择题（BDCACBDAB）。
+  - unmerge/merge 重新合并（备份 qa/*.bak_pre_siy_final）。
+- 2026-12-09 — r8egrNqH2YU 定稿：子 agent 按 Codex 意见处理完毕，子 agent 释放。
+  - Q13 改到 316 秒；Q18 改为 t_ready 575、onset_tol 1。
+  - Q19 改为长期回忆（584 秒问第一次波形，gap 380）。
+  - Q15 选择题长度比修正；多道半真干扰项替换。
+  - 结果：21 道开放题、18 道选择题；comparison 1，原因已写。
+  - 重新合并（备份 qa/*.bak_pre_r8e_final）。
+- 2026-12-09 — 3ILSwhP0oGE（tag 3il，rank 51）子 agent 出题完成并合并：18 道开放题、15 道选择题（BDACDBACBDACDAB）。
+  - 待 Codex 复核（只一轮）。
+  - 下一个视频 Sk28k_od8fk（甲状腺，284 秒，tag sk2）：已复制、已抽帧，开新的子 agent。
+- 2026-12-09 — axb43FislWo（tag axb，rank 52）子 agent 出题完成并合并：21 道开放题、18 道选择题（BDACCADBADCBADBCAD）。
+  - 待 Codex 复核（只一轮）。
+  - 下一个视频 9R9EDOborTI（肩，490 秒，tag 9r9）：已复制、已抽帧，开新的子 agent。
+- 2026-12-09 — 新增每题视频范围清单和 API 质量检查（用户决定；未提交 commit，未训练）。
+  - 规则：`docs/BENCHMARK_RULES_{en,zh}.md` 第 3 节加回放截止（判对窗结束 + 30 秒未作答记为未回答），新增第 10 节。
+  - `cluster_data/benchmark_sbs/tools/qa_clips.py` 生成 `qa_clips.jsonl`（只记范围，不截文件）：425 题、35 个视频，完整前缀合计 26.3 小时，证据范围 5.7 小时，130 题有时机核对点。`qa.jsonl` 仍在变动，改动后需重新生成。
+  - `scripts/qa_quality_check.py`（GPT-6.2 SOL，盲测、要点核对、时机核对），结果只打标记。
+  - 试跑 wsxXpEBzG6s 12 题：42 次调用，约 25.7 万输入 token，0 失败，标记 3 题（Q01 提前可答且宽度界定不清，Q03 盲测可答，Q06 “a moment ago” 指代不清）。结果在 `cluster_data/benchmark_sbs/quality_check/gpt-6.2-sol_pilot_wsx/`。
+  - 全量未跑。
+- 2026-12-09 — artifact「Streaming Ultrasound Benchmark」按新评测（GPT-6.2 Sol 三档纯文本 Judge，只取首次自然回答）更新，发布版本 1796851067-6d37（基于用户的 1796846130-4de4）。
+  - eval.json 由 benchmark_offline/leaderboard_text3_gpt62sol_282/per_question.tsv 重建：9 个模型逐题的作答时刻、时机、回答、1–3 分和 Judge 理由；另含全部/即时/延迟分组榜单，以及 20 题视觉复核（paired_er4b_base4b_delayed_vision20_sol/review20.tsv）。
+  - 页面改动：
+    - 榜单从 eval.json 读取，可切换全部/即时/延迟，新增“准时且 3 分”列；
+    - 模型详情均分改为已作答题 1–3 分，删掉 ER 的硬编码旧卡片；
+    - 逐题回答显示 GPT 分数和理由，不再有“提前→再问”分支；
+    - 新增“20 道延迟题的视觉复核”区块；
+    - 评测流程、评分说明、lbJudge 文案改为新口径（含通知题评分待定）。
+  - 用户写的 lbFind、lbNote 未改。
+  - jsdom 冒烟测试通过：榜单前三与 leaderboard.tsv 一致，逐题 9 个模型的回答都能渲染。
+  - 构建目录 scratchpad/site_v2/（build_eval.py、edit_page.py、strings.json）。
+- 2026-12-09 — Sk28k_od8fk（tag sk2，rank 53）子 agent 出题完成并合并：19 道开放题、16 道选择题（BDACDABCABDCADBC）。
+  - 待 Codex 复核（只一轮）。
+  - 下一个视频 0Em45XUe2AM（椎旁阻滞，254 秒，tag 0em）：已复制、已抽帧，开新的子 agent。
+- 2026-12-09 — API 质量检查按用户要求改为每题一次调用（给模型全部标注和帧，逐项判断）；清单去掉 `timing_probe`，规则第 10 节同步。
+  - 试跑 wsxXpEBzG6s 12 题：12 次调用，约 21.1 万输入 token，0 失败；11 题 pass，1 题 minor（Q09 第二条要点措辞过强）。结果在 `quality_check/gpt-6.2-sol_pilot2_wsx/`。
+  - 与三次调用版对比：之前标出的 Q01（起点偏晚）、Q03（盲测可答）、Q06（指代不清）这次全部 pass。全量未跑。
+- 2026-12-09 — 按用户在 artifact 上的评论（排行榜区块要更结构化、用 bullet），把榜单下方三段说明（ER 优势 / 评分方式 / 视频重叠）改成带小标题的要点列表，中英同步，内容不变。
+  - 发布 1796851334-5553，评论线程已回复并标为已解决。
+- 2026-12-09 — 按用户评论删掉榜单“本表怎么评分”中与旧 Claude 榜单对比（98/282 vs 137/282）的一条，并删除未渲染的 lbJudge 字符串里的同一句；发布 1796851425-40ed，评论已回复并解决。
+- 2026-12-09 — 用户要求暂停出题：9R9EDOborTI、0Em45XUe2AM 出完并合并后不再开新视频，等用户通知再继续（队列下一个是 mWaveK-ajn0）。
+- 2026-12-09 — 9R9EDOborTI（tag 9r9，rank 54）子 agent 出题完成并合并：19 道开放题、16 道选择题（CADBBDACDBACDCAB）。
+  - 待 Codex 复核（只一轮）。
+  - 按用户要求暂停，不开新视频。
+  - 3ILSwhP0oGE、axb43FislWo 的 Codex 意见已转给各自出题的子 agent。
+- 2026-12-09 — 3ILSwhP0oGE 定稿：子 agent 按 Codex 意见处理完毕，子 agent 释放。
+  - 原 Q11 因橙线提示移到 93 秒（新 Q08）。
+  - Q07 判对窗 [89,92]；Q14 改为 270 秒；Q15 容差 1。
+  - Q18 改为长期比较（gap 129）。
+  - Q17 选择题重做。
+  - 结果：18 道开放题、15 道选择题；comparison 3。
+  - 重新合并（备份 qa/*.bak_pre_3il_final）。
+- 2026-12-09 — axb43FislWo 定稿：子 agent 按 Codex 意见处理完毕，子 agent 释放。
+  - 删原 Q07 设备题，operation 降为 2。
+  - Q08 改为 288 秒、Q20 改为 687 秒。
+  - Q21 选择题重做（等长三项组合）。
+  - Q06、Q14 补上画面重现，间隔改为 60、44 秒。
+  - 结果：20 道开放题、17 道选择题。
+  - 重新合并（备份 qa/*.bak_pre_axb_final）。
+- 2026-12-09 — 0Em45XUe2AM（tag 0em，rank 55）子 agent 出题完成并合并：11 道开放题、9 道选择题（BDACDBACB）。
+  - 叠加较多，6 类题型不足，原因已写入 qa_coverage。
+  - 待 Codex 复核（只一轮）。
+  - 暂停：不再开新视频。
+- 2026-12-09 — 9R9EDOborTI 定稿：子 agent 按 Codex 意见处理完毕，子 agent 释放。
+  - 删去转探头操作题（原 Q13）和错误的比较题（原 Q17）。
+  - 新增 444 秒设备题（缩深 3.0→2.5 cm）。
+  - Q02 改为 94 秒、Q05 改为 155 秒、Q16 判对窗收为 458 秒。
+  - 结果：18 道开放题、15 道选择题。
+  - 重新合并（备份 qa/*.bak_pre_9r9_final）。
+- 2026-12-09 — 0Em45XUe2AM 定稿：子 agent 按 Codex 意见处理完毕，子 agent 释放。
+  - 删去原 Q06（针消失前最后所见不成立）和原 Q07（顺序已被标注描出）。
+  - Q02 起点改为 32 秒。
+  - 结果：9 道开放题、7 道选择题。
+  - 重新合并（备份 qa/*.bak_pre_0em_final）。
+- 2026-12-09 — 按用户评论删除评测页“20 道延迟题的视觉复核”一节（eval.json 的 vision 数据保留）；发布 1796853993-d284，评论已回复并解决。
+- 2026-12-09 — Sk28k_od8fk 定稿：子 agent 按 Codex 意见处理完毕，子 agent 释放。
+  - 删除原 Q12（判对窗含操作结果）、原 Q15（光标已指出目标）。
+  - 新增长期回忆：240 秒问长轴彩色分布，gap 51。
+  - Q10 改为短期回忆；Q05、Q06、Q07 判对窗收窄。
+  - 选择题题干统一，与开放题一致。
+  - 结果：18 道开放题、15 道选择题。
+  - 重新合并（备份 qa/*.bak_pre_sk2_final）。
+  - 至此所有已出题视频均已完成唯一一轮复核；出题仍暂停。
+- 2026-12-09 — 用户恢复出题：mWaveK-ajn0（mwa，早孕）、kR_SY3E8rPE（krs，晚孕）两个子 agent 并行出题；已复制视频、抽对齐帧。两个都完成后一起把 Codex prompt 给用户。
+- 2026-12-09 — kR_SY3E8rPE（krs，rank 56）出题完成并合并：12 道开放题、10 道选择题（BDACADBCDA）；待 Codex（只一轮）。
+- 2026-12-09 — mWaveK-ajn0（mwa，rank 57）出题完成并合并：17 道开放题、15 道选择题（BDACADBCDACBADB）；待 Codex（只一轮）。两份 prompt 已一并交给用户。
+- 2026-12-09 — 按用户评论把评测页“评测流程与评分”改为 6 组要点（回放 / 在线模型 / 时机 / 回答质量 / 指标 / 待定），字号调大，内容不变；发布 1796856001-0468，评论已回复并解决。
+- 2026-12-09 — 用户同意继续：jaOdUB2OPkM（jao，心脏胸骨旁短轴）、Xc5l6AO1C5U（xc5，卵巢）两个子 agent 并行出题；已复制视频、抽对齐帧。两个完成后一起把 Codex prompt 给用户。
+- 2026-12-09 — wsxXpEBzG6s 的 API 质量检查（GPT-6.2 SOL，每题一次调用，含参考答案整体判断；用户更换后的 key）。
+  - 12 次调用，0 失败，约 21.2 万输入 token。8 题 pass，4 题 minor，0 题 major。结果在 `cluster_data/benchmark_sbs/quality_check/gpt-6.2-sol_v1/`。
+  - 标记：Q01、Q12 问题指代不清（“wide”）；Q06 “a moment ago” 指代不清；Q09 参考答案和第二条要点过强（“only”）。
+  - Claude 对照第 8–11、41–45、55–58 秒源帧核实：Q09 成立（第 57 秒亮线下方右侧仍有微弱回声，58 秒才只剩亮线）；Q06 成立（44 秒亮线已在两侧）；Q01、Q12 偏严（8–10 秒只是两侧边缘变暗，11 秒才出现左侧宽暗影）。
+  - `qa.jsonl` 未改，待人工复核决定。
+- 2026-12-09 — 审核提示词规范化（用户要求）：分为角色、设定、规则 R1–R4、输入、检查项 C1–C9、输出；新增 `suggested_wording` 字段，替换文本不得含秒数，脚本用正则检查并重试一次；“a moment ago”等相对说法不单独判为指代不清；规则第 10.2 节中英文同步。
+  - wsxXpEBzG6s 重跑：12 次调用，0 失败，无重试，约 21.7 万输入 token；6 题 pass，6 题 minor（Q01、Q04、Q06、Q08、Q09、Q12）。结果覆盖 `quality_check/gpt-6.2-sol_v1/` 中该视频的文件。`qa.jsonl` 未改。
+- 2026-12-09 — 用户选方案 2：12-09 这批视频都补 organ_check（规则第 8 节）。等 jaOdUB2OPkM、Xc5l6AO1C5U 出完题后开始，每个视频一个新子 agent、两个并行，说明见 scratchpad qa/OC_BRIEF.md；结果放 batches/organ_check_<tag>_v1/。
+- 2026-12-09 — jaOdUB2OPkM（jao，rank 58）出题完成并合并：15 道开放题、12 道选择题（BDACDABCADCB）；源视频实为 1152×720；待 Codex（只一轮）。
+- 2026-12-09 — Xc5l6AO1C5U（xc5，rank 59）出题完成并合并：20 道开放题、17 道选择题；待 Codex（只一轮）。开始 organ_check 补题（wsx、xgw 先行）。
+- 2026-12-09 — organ_check：wsxXpEBzG6s 复查后仍不出题（三段均因标签或时长不足拒绝，理由写进 check.json）；开始 8zsVpzMDNg0。
+- 2026-12-09 — organ_check：XgWN-ACbHPE 出 1 题（侧腹壁，范围 43–116 秒，2 个发现）；wsx、xgw 的 Codex prompt 交给用户；开始 r8egrNqH2YU。
+
+## 2026-12-09 — Staged push of the workspace (commit preparation)
+
+User asked to push the current workspace in stages: ultrasound work to `main`, general-video code to a new branch. No training submitted. Checks before committing: `py_compile` on all changed Python; `python -m unittest event_retrieval.test_train event_retrieval.test_parallel_replay event_retrieval.test_holdout_replay event_retrieval.test_stream offline_baseline.test_run online_baseline.test_online` — 43 tests OK; secret-pattern scan of the files to be committed found nothing. Not committed: `work/` (site sources with nested repositories and media), the `ultraClip` scratch link, everything under `cluster_data/`.
+
+- Change `docs-archive-reorg`: historical Stage1/2/3 and pretrain documents moved to `docs/archive/` with an index; README, CLAUDE.md, AGENTS.md, WORKSPACE.md and stage READMEs point to the two active tracks. Documentation only; no checks beyond link edits.

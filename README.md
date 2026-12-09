@@ -1,8 +1,12 @@
 # Live Ultrasound Video Understanding
 
-> 整合说明（2026-11-13）：本文保留早期设计和命令，包括结构化摘要、旧八卡训练及旧状态描述；它们不代表当前冻结数据和作业状态。当前入口以 [主仓库说明](docs/WORKSPACE.md) 及其阶段文档为准。
+> **Current work (2026-12-04).** Two active tracks:
+> - the MICCAI streaming ultrasound benchmark, with rules in [BENCHMARK_RULES_en](docs/BENCHMARK_RULES_en.md);
+> - the Event Retrieval model, in [`event_retrieval/`](event_retrieval/README.md).
+>
+> Progress records are indexed in [progress/README.md](progress/README.md). Older Stage1/2/3, pretraining and QA v3 documents are in [docs/archive/](docs/archive/README.md); the design and commands below are historical.
 
-当前主仓库、数据版本和训练入口见 [Workspace](docs/WORKSPACE.md)。
+Repository layout and data locations: [Workspace](docs/WORKSPACE.md).
 
 **10 视频数据 demo**：见 [本地启动说明](demo/ultrasound-qa/README.md)。安装 Git LFS 并拉取后，运行 `python3 demo/ultrasound-qa/serve.py`，浏览器自动打开；包含 286 条 QA、完整视频与证据帧，无模型或 GPU 依赖。
 
@@ -14,7 +18,7 @@ The intended system combines ultrasound domain pretraining, bounded visual memor
 
 ## Design and implementation status
 
-The [reference design](docs/live_ultrasound_reference_implementation_final_zh.md) defines the intended three-stage system. [Pipeline commands](docs/HOW_TO_RUN_PIPELINE.md) collect operational examples; some examples still describe legacy baselines. CLI arguments and the status notes below should be checked when reproducing an experiment.
+The [reference design](docs/archive/live_ultrasound_reference_implementation_final_zh.md) defines the intended three-stage system. [Pipeline commands](docs/archive/HOW_TO_RUN_PIPELINE.md) collect operational examples; some examples still describe legacy baselines. CLI arguments and the status notes below should be checked when reproducing an experiment.
 
 | Component | Intended design | Current implementation |
 |---|---|---|
@@ -137,7 +141,7 @@ The merger uses agreement and confidence differences to select a final label and
 
 **ASR cleanup before sample construction.** This is an LLM-assisted data-cleaning and light text-polishing step, separate from VLM labeling and Stage 2 teacher supervision. `stage1.clean_asr` takes timestamped Whisper transcript JSON files and a pretrain keep-map of video IDs. It sends only ASR segment text, indices, and timestamps to the local `Qwen/Qwen3.5-27B` vLLM endpoint, with two neighboring segments on each side as text context by default. Neither source video nor audio is sent. For each group of eight segments, the LLM returns one punctuated `clean_text` per segment and explicit `from`/`to`/`reason` records for terminology corrections. The script keeps segment boundaries and timestamps, rejects missing/reordered segments, undeclared lexical edits, and large rewrites, grounds declared corrections at the word level, and processes already-punctuated ASR as well. A malformed or unverifiable response skips only that video (writing no output), records a `"status":"failed"` audit row, and continues; the script exits non-zero when any video failed, so the pipeline stops before merging partial coverage.
 
-Each selected video produces a new transcript JSON: `segments` and `full_text` contain cleaned text; `raw_segments` and, when present, `raw_full_text` preserve the source. `asr_cleaning.term_corrections` and a separate JSONL audit record term edits. Original transcript files are not overwritten. `stage1.data` reads the cleaned `segments`, estimates sentence boundaries/times within ASR segments, and writes the three-condition Stage 1 sample JSONL. The cleaner has only text evidence, so term corrections and timing estimates need review against source audio before training. See [the Stage 1 data flow](stage1/README.md) and [cluster commands](docs/HOW_TO_RUN_PIPELINE.md).
+Each selected video produces a new transcript JSON: `segments` and `full_text` contain cleaned text; `raw_segments` and, when present, `raw_full_text` preserve the source. `asr_cleaning.term_corrections` and a separate JSONL audit record term edits. Original transcript files are not overwritten. `stage1.data` reads the cleaned `segments`, estimates sentence boundaries/times within ASR segments, and writes the three-condition Stage 1 sample JSONL. The cleaner has only text evidence, so term corrections and timing estimates need review against source audio before training. See [the Stage 1 data flow](stage1/README.md) and [cluster commands](docs/archive/HOW_TO_RUN_PIPELINE.md).
 
 For the current train split, the first GPU pilot cleans only the seven videos that produced no samples, then merges their rows with the existing 186-video baseline. The merge checks coverage of all 193 pretrain-selected videos before the separate Stage 1 training job starts.
 
@@ -428,7 +432,7 @@ resume in the middle of a video or epoch, and rejects changed experiment or
 split settings, including a changed DDP world size. Use `best/` for the lowest held-out summed reconstruction loss,
 or `final/` for the final epoch.
 
-See [Pipeline commands](docs/HOW_TO_RUN_PIPELINE.md) and the [LRZ cluster guide](docs/LRZ_CLUSTER_GUIDE.md) for full options, inference, and cluster commands.
+See [Pipeline commands](docs/archive/HOW_TO_RUN_PIPELINE.md) and the [LRZ cluster guide](docs/LRZ_CLUSTER_GUIDE.md) for full options, inference, and cluster commands.
 
 ## Model evaluation goals
 
@@ -444,12 +448,15 @@ These are evaluation requirements, not completed benchmark results. Automatic te
 
 ## Documentation and experiment history
 
-- [Stage 1/2/3 progress and verification checklist (Chinese)](docs/STAGE_1_2_3_PROGRESS_zh.md): dataset, smoke test, full training, and evaluation status.
-- [Reference design](docs/live_ultrasound_reference_implementation_final_zh.md): target architecture and semantics.
-- [Pipeline commands](docs/HOW_TO_RUN_PIPELINE.md): operational examples.
-- [Pretraining V1](docs/pretrain_V1.md) and [full-data V1](docs/Pretrain_Full_V1.md): earlier experiments.
-- [Interleaved pretraining](docs/Pretrain_Full_V3_Interleave.md) and [improvement objectives](docs/Pretrain_Improvement_Objectives.md): historical/alternative input objectives.
-- [SFT V1](docs/sft_V1.md): reported WAIT-collapse experiment and diagnosis.
+The documents below are archived in `docs/archive/`.
+
+
+- [Stage 1/2/3 progress and verification checklist (Chinese)](docs/archive/STAGE_1_2_3_PROGRESS_zh.md): dataset, smoke test, full training, and evaluation status.
+- [Reference design](docs/archive/live_ultrasound_reference_implementation_final_zh.md): target architecture and semantics.
+- [Pipeline commands](docs/archive/HOW_TO_RUN_PIPELINE.md): operational examples.
+- [Pretraining V1](docs/archive/pretrain_V1.md) and [full-data V1](docs/archive/Pretrain_Full_V1.md): earlier experiments.
+- [Interleaved pretraining](docs/archive/Pretrain_Full_V3_Interleave.md) and [improvement objectives](docs/archive/Pretrain_Improvement_Objectives.md): historical/alternative input objectives.
+- [SFT V1](docs/archive/sft_V1.md): reported WAIT-collapse experiment and diagnosis.
 
 Historical documents may use different stage numbering or input policies. They should not be read as proof that the current reference design is fully implemented.
 

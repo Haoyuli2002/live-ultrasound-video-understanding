@@ -20,9 +20,9 @@
 
 ### pull 后可以直接找到
 
-- [当前 Stage3 发布包](../stage3/releases/visual_asr_20261112/)：统一 QA、训练样本、标注 ASR、来源及审核文本。
-- [发布目录使用说明](../stage3/releases/README.md)。
-- [Stage3 代码](../stage3/README.md)。
+- [当前 Stage3 发布包](../../stage3/releases/visual_asr_20261112)：统一 QA、训练样本、标注 ASR、来源及审核文本。
+- [发布目录使用说明](../../stage3/releases/README.md)。
+- [Stage3 代码](../../stage3/README.md)。
 - [Stage2 交接](STAGE2_HANDOFF_20261113.md)：Stage2 发布及实验状态以该文档为准。
 
 Git 包与本地完整包的主要标签相同；Git 未包含原视频、审核图片、权重或本机 video map。源记录中的原电脑绝对路径只用于追溯，不能在新电脑直接使用。

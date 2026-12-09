@@ -1,6 +1,11 @@
 # 主仓库与数据目录
 
-跨电脑接手请先阅读 [Stage2 交接文档（含 Stage3 数据与 SSH 视频核验）](STAGE2_HANDOFF_20261113.md)。
+当前工作（2026-12-04）有两条主线：MICCAI 流式超声 benchmark（规则见 [BENCHMARK_RULES_zh](BENCHMARK_RULES_zh.md)）和 Event Retrieval（`event_retrieval/`）。
+
+- 进展记录：[progress/README.md](../progress/README.md)
+- 旧的 Stage1/2/3 交接、预训练和 QA v3 文档：[archive/](archive/README.md)
+
+下文的 Stage1/2/3 入口属于历史记录。
 
 当前远程主仓库：`/dss/dsshome1/04/ge75vid2/haoyu/live-ultrasound-video-understanding`。
 本会话直接在远程服务器修改、测试、提交和推送；下文 Mac 路径属于历史记录。
@@ -44,7 +49,7 @@ Stage2 通用模型接口随本次整合变化。旧 smoke / full run 的代码�
 ## 2026-11-22 远程整理
 
 有效源码按 StreamReady/end-to-end、Stage2/Stage3、可视化与数据工具分批提交。
-已删除的可重建内容及大小见 [清理记录](workspace_cleanup_20261122.json)。
+已删除的可重建内容及大小见 [清理记录](archive/workspace_cleanup_20261122.json)。
 LAVIS 参考仓库无本地改动；Dispider 新增分析文档已保存为
 [DISPIDER_LOGIC_zh.md](DISPIDER_LOGIC_zh.md)。两者可按上游固定版本重新获取。
 StreamReady 原嵌套 Git 历史在 scratch 留有完整备份，工作区源码保持原路径。

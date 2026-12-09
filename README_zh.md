@@ -1,8 +1,12 @@
 # 实时超声视频理解
 
-> 整合说明（2026-11-13）：本文保留早期设计和命令，包括结构化摘要、旧八卡训练及旧状态描述；它们不代表当前冻结数据和作业状态。当前入口以 [主仓库说明](docs/WORKSPACE.md) 及其阶段文档为准。
+> **当前工作（2026-12-04）**有两条主线：
+> - MICCAI 流式超声 benchmark，规则见 [BENCHMARK_RULES_zh](docs/BENCHMARK_RULES_zh.md)；
+> - Event Retrieval 模型，代码在 [`event_retrieval/`](event_retrieval/README.md)。
+>
+> 进展记录的索引见 [progress/README.md](progress/README.md)。旧的 Stage1/2/3、预训练和 QA v3 文档已移到 [docs/archive/](docs/archive/README.md)；下文的设计和命令属于历史记录。
 
-当前主仓库、数据版本和训练入口见 [Workspace](docs/WORKSPACE.md)。
+仓库结构与数据位置见 [Workspace](docs/WORKSPACE.md)。
 
 [English](README.md) | [简体中文](README_zh.md)
 
@@ -12,7 +16,7 @@
 
 ## 设计与实现状态
 
-[参考设计](docs/live_ultrasound_reference_implementation_final_zh.md)定义目标三阶段系统。[运行命令](docs/HOW_TO_RUN_PIPELINE.md)中部分示例仍对应旧基线，复现时应检查 CLI 参数与以下状态。
+[参考设计](docs/archive/live_ultrasound_reference_implementation_final_zh.md)定义目标三阶段系统。[运行命令](docs/archive/HOW_TO_RUN_PIPELINE.md)中部分示例仍对应旧基线，复现时应检查 CLI 参数与以下状态。
 
 | 模块 | 目标设计 | 当前实现 |
 |---|---|---|
@@ -135,7 +139,7 @@ ASR 用于数据准备和 Stage 1 的训练目标；在 Stage 1 的两组条件�
 
 **构建样本前的 ASR 清洗。** 这是用大模型清理与轻度润色 Whisper 文本的数据预处理步骤，独立于 VLM 视频打标和 Stage 2 的教师摘要监督。`stage1.clean_asr` 读取带时间戳的 Whisper transcript JSON 和预训练 keep-map，通过本地 vLLM 调用 `Qwen/Qwen3.5-27B`。每次默认处理 8 个 segment，前后各 2 个相邻 segment 的文本作上下文。模型收到 segment 的编号、起止时间和 ASR 文本；**不输入原视频或音频**。大模型逐段返回补标点、规范大小写及空格的 `clean_text`，如修正超声术语，还须列出 `from`／`to`／`reason`。脚本保留原分段和时间戳，拒绝缺失或乱序分段、未声明的词语改动和大幅改写；已有标点的 ASR 也会处理。
 
-每个入选视频输出一份新的 transcript JSON：`segments` 和 `full_text` 保存清洗文本，`raw_segments` 和原文件中存在时的 `raw_full_text` 保存原文；`asr_cleaning.term_corrections` 与独立的 JSONL audit 记录术语修改。原 transcript 不会被覆盖。随后 `stage1.data` 从清洗后的 `segments` 推算句子及其时间，输出三条件 Stage 1 样本 JSONL。清洗模型只见文本，术语修正和段内时间估计需要抽样对照音频核验。详见 [Stage 1 数据流程](stage1/README.md)和[集群运行命令](docs/HOW_TO_RUN_PIPELINE.md)。
+每个入选视频输出一份新的 transcript JSON：`segments` 和 `full_text` 保存清洗文本，`raw_segments` 和原文件中存在时的 `raw_full_text` 保存原文；`asr_cleaning.term_corrections` 与独立的 JSONL audit 记录术语修改。原 transcript 不会被覆盖。随后 `stage1.data` 从清洗后的 `segments` 推算句子及其时间，输出三条件 Stage 1 样本 JSONL。清洗模型只见文本，术语修正和段内时间估计需要抽样对照音频核验。详见 [Stage 1 数据流程](stage1/README.md)和[集群运行命令](docs/archive/HOW_TO_RUN_PIPELINE.md)。
 
 当前 train split 先只清洗原本无法生成样本的 7 个视频，再与已有 186 个视频的样本合并。合并脚本会核对是否完整覆盖筛选后的 193 个视频；Stage 1 训练另行提交 GPU 作业。
 
@@ -452,7 +456,7 @@ epoch 和 global step。当前有意只支持完整 epoch 边界恢复，不支�
 恢复）。`best/` 对应验证集三项重建损失之和最低的
 epoch，`final/` 对应最后一个 epoch。
 
-完整参数、推理和集群命令见[运行命令](docs/HOW_TO_RUN_PIPELINE.md)及 [LRZ 集群指南](docs/LRZ_CLUSTER_GUIDE.md)。
+完整参数、推理和集群命令见[运行命令](docs/archive/HOW_TO_RUN_PIPELINE.md)及 [LRZ 集群指南](docs/LRZ_CLUSTER_GUIDE.md)。
 
 ## 模型评估目标
 
@@ -468,12 +472,15 @@ epoch，`final/` 对应最后一个 epoch。
 
 ## 文档与实验历史
 
-- [Stage 1、2、3 进展与验证清单](docs/STAGE_1_2_3_PROGRESS_zh.md)：数据、训练 smoke、全量训练与评测的现状和待办。
-- [参考设计](docs/live_ultrasound_reference_implementation_final_zh.md)：目标架构与语义。
-- [运行命令](docs/HOW_TO_RUN_PIPELINE.md)：操作示例。
-- [预训练 V1](docs/pretrain_V1.md)与[全量 V1](docs/Pretrain_Full_V1.md)：早期实验。
-- [交错预训练](docs/Pretrain_Full_V3_Interleave.md)与[改进目标](docs/Pretrain_Improvement_Objectives.md)：历史／替代输入目标。
-- [SFT V1](docs/sft_V1.md)：WAIT collapse 实验及分析。
+以下文档已移到 `docs/archive/`。
+
+
+- [Stage 1、2、3 进展与验证清单](docs/archive/STAGE_1_2_3_PROGRESS_zh.md)：数据、训练 smoke、全量训练与评测的现状和待办。
+- [参考设计](docs/archive/live_ultrasound_reference_implementation_final_zh.md)：目标架构与语义。
+- [运行命令](docs/archive/HOW_TO_RUN_PIPELINE.md)：操作示例。
+- [预训练 V1](docs/archive/pretrain_V1.md)与[全量 V1](docs/archive/Pretrain_Full_V1.md)：早期实验。
+- [交错预训练](docs/archive/Pretrain_Full_V3_Interleave.md)与[改进目标](docs/archive/Pretrain_Improvement_Objectives.md)：历史／替代输入目标。
+- [SFT V1](docs/archive/sft_V1.md)：WAIT collapse 实验及分析。
 
 历史文档可能采用不同阶段编号或输入策略，不能据此认为当前设计已完整实现。
 

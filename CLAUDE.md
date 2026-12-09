@@ -2,9 +2,23 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Current work (2026-11-22)
+## Current work (2026-12-04)
 
-The active StreamReady + Qwen3.5 path is `endtoend/`; see `endtoend/README.md` and `endtoend/ALL_PAIRS.md`. The Stage1/2/3 and older QA branches below are retained for existing experiments. Follow root `AGENTS.md`: update `programs.md` before every training submission or commit, and put future checkpoints on scratch.
+There are two active tracks:
+
+1. **MICCAI streaming ultrasound benchmark.**
+   - Rules: `docs/BENCHMARK_RULES_en.md` and `_zh.md`; keep the two in sync.
+   - Data: `cluster_data/benchmark_sbs/`.
+   - Progress: `progress/benchmark_qa_progress_*.md`.
+2. **Event Retrieval model.** Code is in `event_retrieval/`.
+
+Progress documents go in `progress/`, which is indexed by `progress/README.md`.
+
+The following are historical:
+- the StreamReady path (`endtoend/`), Stage1/2/3 and the older QA branches described below;
+- older documents moved to `docs/archive/`.
+
+Do not treat them as current. Follow root `AGENTS.md`: update `programs.md` before every training submission or commit, and put future checkpoints on scratch.
 
 ## Context
 
@@ -88,4 +102,4 @@ python QA/test/check_collator_labels.py    # asserts supervised labels decode to
 - Some source videos are unreadable by OpenCV; run `scripts/transcode_videos_for_opencv.py --video-path-map ... [--replace --delete-backup]` and expect `bad_count: 0` before building samples.
 - `cluster_data/`, `logs/`, `QA/results*/`, `local_checkpoints/`, and all media are gitignored. Never commit data or checkpoints. Multi-video runs are wired by `--video-path-map cluster_data/splits/{train,eval}_videos.json` (`{video_id: mp4_path}`).
 - `scripts/` holds the older GPT-4o-based pipeline (`run_pipeline.py`, `qa_generation.py`, `streaming_qa_generation.py`, `qa_validator.py`, `qa_merge.py`). It is superseded by `QA/` for generation but still owns shared primitives (`_video_llm.py`, `_env_loader.py`, `asr_pipeline.py`, `video_clipping.py`) that `QA/` imports. Don't delete those.
-- `README.md`'s directory listing and `docs/PIPELINE.md`'s pretrain section predate V3/V4; the live design notes are `docs/Pretrain_Full_V3_Interleave.md` and `docs/Pretrain_Improvement_Objectives.md`.
+- `README.md`'s directory listing and `docs/PIPELINE.md`'s pretrain section predate V3/V4; its design notes (now archived) are `docs/archive/Pretrain_Full_V3_Interleave.md` and `docs/archive/Pretrain_Improvement_Objectives.md`.
