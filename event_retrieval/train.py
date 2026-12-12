@@ -238,6 +238,20 @@ def _prepared_rows(rows, cache, model_path, towers, scorer, prepare, retrieval_b
             yield head, future.result()
 
 
+def checkpoint_language_layers(backbone):
+    """Recompute every language-model decoder layer during backward instead of keeping its activations.
+    Same math, roughly one extra forward of compute; only active while gradients are recorded."""
+    from torch.utils.checkpoint import checkpoint
+    layers = backbone.model.model.language_model.layers
+    for layer in layers:
+        def run(*args, _forward=layer.forward, **kwargs):
+            if torch.is_grad_enabled():
+                return checkpoint(_forward, *args, use_reentrant=False, **kwargs)
+            return _forward(*args, **kwargs)
+        layer.forward = run
+    return len(layers)
+
+
 def example_tokens(example, towers, tokenizer, overhead=200):
     """Approximate sequence length of one prepared example: visual prefix, question, target and template."""
     frames, _, _, ctx, target = example
@@ -410,6 +424,9 @@ def main(*, general_video=False):
                         help='Train LoRA adapters (this rank) on every language-model projection plus WAIT/ANSWER '
                              'embedding rows instead of the full language model; 0 = full fine-tuning')
     parser.add_argument('--lora-alpha', type=float, help='LoRA scale numerator (default: 2 x rank)')
+    parser.add_argument('--llm-checkpointing', action='store_true',
+                        help='Activation checkpointing on every language-model layer: recompute in backward '
+                             '(same results, about 1/3 more compute, far less activation memory)')
     parser.add_argument('--save-every-updates', type=int, default=0,
                         help='Also save fit/mid.pt every N optimizer updates; --resume continues from it')
     parser.add_argument('--wait-eos', action='store_true',
@@ -610,6 +627,10 @@ def main(*, general_video=False):
             counts = dict(language=sum(p.numel() for p in backbone.model.parameters() if p.requires_grad),
                           towers=sum(p.numel() for p in towers.parameters() if p.requires_grad))
             print(json.dumps(dict(event='lora_attached', **adaptation, trainable=counts)), flush=True)
+    if args.llm_checkpointing:
+        layers = checkpoint_language_layers(backbone)
+        if rank == 0:
+            print(json.dumps(dict(event='llm_checkpointing', layers=layers)), flush=True)
     optimizer = joint_optimizer(backbone, towers, args.lr, args.llm_lr, adam8bit=args.adam8bit, full_llm=not adaptation)
     if args.cpu_adamw:
         optimizer = distributed_train.CPUAdamW(optimizer)

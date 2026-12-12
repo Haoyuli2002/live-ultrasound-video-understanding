@@ -14,7 +14,7 @@ from .checkpoint import restore, save
 from .distributed_train import GradSync
 from .evaluation_lora import attach
 from .test_train import components
-from .train import batch_step, joint_optimizer, rank_shards, run_split
+from .train import batch_step, checkpoint_language_layers, joint_optimizer, rank_shards, run_split
 
 
 def quiet(towers):
@@ -145,6 +145,21 @@ class ShardedTrainingTests(unittest.TestCase):
         self.assertTrue(names and all(n.endswith(('.a.weight', '.b.weight', '.delta')) for n in names), names)
         self.assertEqual(sum(len(g['params']) for g in opt.param_groups),
                          len(names) + sum(1 for p in towers.parameters() if p.requires_grad))
+
+    def test_language_layer_checkpointing_gives_the_same_update(self):
+        prepared = examples(4)
+        results = []
+        for recompute in (False, True):
+            bb, towers, decoder, opt = model(lora=True)
+            if recompute:
+                self.assertGreater(checkpoint_language_layers(bb), 0)
+            sums = towers.visual_projection.weight.new_zeros(2)
+            batch_step(prepared, towers, decoder, opt, loss_sums=sums, accumulation_start=sums[1].clone(),
+                       finish_update=True)
+            results.append((trained(bb, towers), sums.clone()))
+        torch.testing.assert_close(results[1][1], results[0][1])
+        for a, b in zip(results[1][0], results[0][0], strict=True):
+            torch.testing.assert_close(a, b)
 
     def test_lora_checkpoint_round_trip(self):
         bb, towers, decoder, opt = model(lora=True)

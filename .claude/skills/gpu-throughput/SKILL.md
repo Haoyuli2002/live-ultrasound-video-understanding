@@ -71,6 +71,7 @@ sinfo -p mcml-hgx-a100-80x4-mig -N -h -O "NodeList:20,GresUsed:120"
 - **进程数上限看显存**：每个 worker 都有一份视觉编码器，再加一批帧的激活。9B 每个进程约 2.5–3.5 GB（`ENCODER_BATCH=96`，256×256 帧）。先跑 N 个，看 `nvidia-smi` 的显存，再决定加几个。
 - **按物理核绑定**。controller 读 `/sys/devices/system/cpu/cpu*/topology`，把同一物理核的两个超线程分给同一个 worker，再用 `taskset` 绑定。32 个 CPU 是 16 个物理核，8 个 worker 就是每个 2 核 4 线程。worker 里 `OMP/MKL/OPENBLAS_NUM_THREADS=1`，读视频线程数约等于分到的物理核数的 2 倍。用 `taskset -cp <pid>` 核对。
 - **大模型只取视觉部分**：在 CPU 上先 `drop_language_model()`，再 `.to("cuda")`。否则每个 worker 都会把整个 9B 搬上 GPU，8 份放不下。加载时用文件锁（`fcntl.flock`）让 worker 一个一个加载：每份 9B 在 CPU 上约 18 GB，8 个同时加载会超过分配的 120 GB 内存。
+- **每次领取的视频要多**：worker 每轮领取一批视频，等这批最慢的那个写完才领下一批。每批 64 个时，一个长视频会让其他读线程空等：12-12 实测 GPU 平均约 50%，CPU 空闲 30–40%。改成每批 512 个后，GPU 回到约 90%，CPU 空闲约 14%。现象是 `input_wait` 很大，同时 CPU 也空着；单纯加读线程没用（4→6 线程，速度不变）。
 - **改进程数代价很小**：每个视频的索引写完才发布（原子替换链接），worker 按 `int(video_id,16) % N` 分片，启动时跳过已完成的视频。所以 `scancel <J>.<step>` 后换一个 N 重启，只丢正在写的那几个视频，再加上几分钟模型加载时间。
 - **吞吐要分清两个口径**：`progress.json` 里的 `frames_in_completed_indexes` 只在整段视频写完时才增加，短时间内会偏低（12-12 实测约 200 帧/秒，各 worker 计时行之和约 300 帧/秒）。估 ETA 用它在 10 分钟以上的差值，判断是否跑满用各 worker 计时行之和加 GPU 利用率。
 - **不同模型的索引互不覆盖**：共享缓存 `shared_video_indexes/` 的键里包含模型路径。脚本和冻结代码（`code/`）照抄上一次，只改模型路径，预处理就和之前完全一致（1 fps，256×256 补边，uint8 送 GPU 后查表归一化）。
@@ -101,6 +102,11 @@ sinfo -p mcml-hgx-a100-80x4-mig -N -h -O "NodeList:20,GresUsed:120"
 - 从已完成样本的 `peak_reserved_mib` 取最大值和 p99，作为评测的显存底数。
 - 训练做 2–3 次更新的探测，测两个 BS，线性外推：峰值 ≈ 固定部分 + 每样本增量 × BS。
   - 例：9B LoRA r128（FP32 AdamW，无激活检查点）BS4 46 GiB、BS8 63.5 GiB → 固定约 28 GiB，每样本约 4.4 GiB。在 40GB 卡上只能 BS1–2，要宽裕就加 8-bit Adam 或激活检查点。
+- **探测集要覆盖两种最坏情况**：历史最长的决策点，和序列最长（问题加回答 token 最多）的决策点。只测历史最长会漏掉长回答：12-12 的 9B LoRA v2 在历史最长集上 BS2 只用 35.5 GiB，在随机集上却 OOM，因为其中一条回答约 2,000 token；全量数据最长约 3,600 token。先用 tokenizer 统计全量数据的 p99、p99.9 和最大值，再把最大的几十条做成探测集。
+- **大模型在 40GB 卡上先开激活检查点**（`--llm-checkpointing`，逐层重算，结果不变）。9B LoRA r128 v2（8-bit Adam，A100 40GB）实测：
+  - 不开：最长历史集 BS1 29.1 GiB、BS2 35.5 GiB、BS4 OOM；最长回答 BS1 也放不下。
+  - 开启并加 `--max-batch-tokens 16000`：最长回答集 BS4 30.9 GiB、BS8 32.0 GiB；随机集 BS4 26.5 GiB，每步 1.47 s，每条约 0.37 s。BS8 每条约 0.36 s，GPU 已满，加 BS 不再变快。
+  - 开检查点后能用更大的 BS，每条反而比不开时的 BS2（约 0.9 s/条）更快。
 - `PYTORCH_ALLOC_CONF=expandable_segments:True` 减少碎片。
 
 ## 6. 不丢进度
