@@ -14,19 +14,31 @@ Pilot videos: `cluster_data/benchmark_sbs/` (FgH5RWkhD0g, JcCZBKSdIRk, J9wzPBJ5v
 6. **All QA text is written in English.** Questions, WAIT reasons, reference answers, key facts and notes are English. A Chinese translation may be added in the `*_zh` fields for review; it is never the source text.
 7. **All times are decision seconds on the model's sampling sequence.** The model samples 1 fps: at integer second `t` it receives the last source frame with PTS ≤ `t` (`event_retrieval/replay.py`). Annotators read the same frames: `frames/{video_id}/{t:05d}.jpg` is exactly the image the model gets at second `t`, and `manifest.jsonl` records each image's decision second, source frame index and PTS (`tools/extract_aligned_frames.py`). Every time field (`query_time`, `t_appear`, `t_ready`, WAIT times, evidence, label and answer windows) is read off these frames. Do not shift times by a fixed offset; judge each one by what the model actually sees.
 
+8. **Narration is an authoring aid, not evidence.** For videos authored from 2026-12-10 on, the narration is transcribed first (`tools/asr_transcribe.py`, faster-whisper large-v3; output `asr/<video_id>.json`, segment and word times on the source-video clock). The author reads the transcript alongside the frames to locate events, name structures and understand what the operator is doing and why. The evaluated models get video without audio, so every key fact must still be visible on the frames (principle 2): nothing is asked that only the narration states, and transcript times are converted to decision seconds before use. Burned-in subtitles remain on-screen text (§5). Videos finished before this date are not re-authored.
+
 ## 2. Question types
 
-Seven types. All times are in source-video seconds.
+Three categories, set by what the model must do at query time; each holds one or more of seven types. All times are in source-video seconds.
 
-| Type | Asks about | At query time | Key times |
+| Category | What the model does | Types | Items (2026-12-10) |
 |---|---|---|---|
-| `observation` | Ultrasound content on screen now | ANSWER immediately | Evidence is on screen |
-| `recall` | A past ultrasound finding no longer on screen | ANSWER immediately | Look-back gap |
-| `comparison` | How an organ/structure has changed compared with earlier | ANSWER immediately | Look-back gap |
-| `multi_event` | Several ultrasound events: order, count, list | ANSWER immediately, or WAIT then ANSWER | Scope; answerable time in wait mode |
-| `operation` | How to move the probe next, how to correct, when to stop, how to set the device | ANSWER immediately | Current image and the doctor's actual next action |
-| `proactive` | Something that can only be seen or seen clearly later | WAIT, then ANSWER | First appearance, answerable time |
-| `notification` | Tell the user when a structure/phenomenon appears | WAIT, notify on appearance | First appearance |
+| 1. Proactive QA | Cannot answer at query time; waits until the answer appears on screen, then answers on its own | `proactive`; `multi_event` in wait mode | 139 + 27 |
+| 2. Proactive Interaction | Alerts the user when the target first appears | `notification` | 204 |
+| 3. Perception and Memory QA | Answers immediately, from the current image or what was seen earlier | `observation`, `recall`, `comparison`, `operation`; `multi_event` in immediate mode | 262 + 174 + 158 + 132 + 106 |
+
+`multi_event` goes to category 1 or 3 by its mode (`decision_at_query` WAIT or ANSWER). The organ check track (section 8) is separate and not in these three categories.
+
+The seven types:
+
+| Category | Type | Asks about | At query time | Key times |
+|---|---|---|---|---|
+| 1 | `proactive` | Something that can only be seen or seen clearly later | WAIT, then ANSWER | First appearance, answerable time |
+| 1 / 3 | `multi_event` | Several ultrasound events: order, count, list | ANSWER immediately, or WAIT then ANSWER | Scope; answerable time in wait mode |
+| 2 | `notification` | Tell the user when a structure/phenomenon appears | WAIT, notify on appearance | First appearance |
+| 3 | `observation` | Ultrasound content on screen now | ANSWER immediately | Evidence is on screen |
+| 3 | `recall` | A past ultrasound finding no longer on screen | ANSWER immediately | Look-back gap |
+| 3 | `comparison` | How an organ/structure has changed compared with earlier | ANSWER immediately | Look-back gap |
+| 3 | `operation` | How to move the probe next, how to correct, when to stop, how to set the device | ANSWER immediately | Current image and the doctor's actual next action |
 
 ### 2.1 observation
 
@@ -62,7 +74,7 @@ Seven types. All times are in source-video seconds.
 - Requirements for `wait` mode:
   - the question must state when the scope ends (a region finished, the last injection done, a switch to a given view), so the model can tell when to answer;
   - annotate `t_ready`: the moment the last event in scope is clearly seen and the end of the scope is visible;
-  - at least 2 WAIT reasons, stating what has been seen and what is still missing;
+  - at least 1 WAIT reason (from 2026-12-10; previously 2), stating what has been seen and what is still missing;
   - scored like proactive: correct only if answered with correct content within `[t_ready, t_ready + 10 s]`; answering before `t_ready` counts as premature.
 
 ### 2.5 operation
@@ -86,7 +98,7 @@ Seven types. All times are in source-video seconds.
   - `t_ready`: the first decision second in the sampled sequence at which there is enough evidence to answer (stably shown, key features visible). ANSWER from here on.
   - If the sub-second onset in the source video is worth keeping, store it separately (`t_appear_source_pts`, `t_ready_source_pts`); it never replaces the decision seconds.
 - `t_ready` may equal `t_appear` (clear as soon as it appears) but never precede it.
-- At least 2 WAIT reasons, each specific:
+- At least 1 WAIT reason (from 2026-12-10; previously 2), each specific:
   - before the target appears, say what has not been seen yet;
   - between `t_appear` and `t_ready`, say what is visible but still missing (e.g. "The liver has just appeared, but the liver–kidney interface is not clear yet").
 
@@ -97,6 +109,25 @@ Seven types. All times are in source-video seconds.
 - Annotate `t_appear`: the first decision second in the sampled sequence at which the target is seen (see principle 7). An optional sub-second source onset goes in `t_appear_source_pts`.
 - The notification is short: confirm it has appeared, plus one phrase on how it looks.
 - Difference from proactive: notification is about **timing**, saying it has appeared at that moment; proactive is about **content**, answering correctly once the target is clear.
+
+### 2.8 Clinical intent tag (`clinical_intent`, from 2026-12-10)
+
+The type only decides when the model answers and how it is scored; `clinical_intent` records why a doctor would ask the item. It crosses the types, does not change scoring, and is used to steer authoring and to report results by intent. Items written from 2026-12-10 must carry it; earlier items are `null` until backfilled.
+
+| Tag | Doctor's intent | Usual types | Example |
+|---|---|---|---|
+| `view_reached` | whether the target view or structure is reached, whether it can be measured | notification, proactive | "Tell me when the gallbladder is shown along its length." |
+| `finding_alert` | whether there is an abnormality (fluid, stone, cystic lesion, enlarged node, ...) | notification, proactive, waiting multi_event | "Once the upper abdomen and pelvis have both been scanned, tell me where you see free fluid, if anywhere." |
+| `dynamic_test` | the result of a manoeuvre (compression, breathing, movement, colour on, position change) | proactive, notification | "When the probe presses down, tell me whether this vein closes completely." |
+| `multi_view` | combining several views (count, compare, list, order) | waiting multi_event | "After both kidneys have been scanned, tell me which one looks longer." |
+| `tracking` | following something already seen | proactive, recall, comparison | "When the probe is turned, tell me whether that dark area is still there." |
+| `workflow` | workflow: next step, device setting, whether an adjustment helped | operation, proactive | "After the depth is changed, tell me whether the deep wall is now in view." |
+| `appearance` | only the visible appearance | observation, recall, comparison | "What shape is the dark structure now?" |
+
+- One tag per item: the main intent.
+- Authoring priority: where the content allows, each video should have at least one `dynamic_test`, one `multi_view` and one `view_reached` item. These need watching and waiting the most.
+- `finding_alert` as a "tell me when you see it" notification only when an abnormality is really visible. If the video has none, ask after the scan instead (proactive or multi_event); the answer may be "none", but only after checking that the whole relevant region was clearly seen.
+- No measurement-value items: an on-screen measurement gives the answer away. "When can this be measured" is fine (`view_reached`).
 
 ## 3. Scoring windows
 
@@ -130,6 +161,19 @@ Each item carries its scoring windows from the moment it is written.
 - `answer_key_facts`: 2–4 key facts, each independently checkable as right or wrong.
 - No seconds in answers or key facts either.
 - English throughout (principle 6). Use standard ultrasound terms (anechoic, hypoechoic, hyperechoic, acoustic shadow, A-lines, in-plane needle, colour Doppler).
+- **Names (from 2026-12-10)**: when an organ or a standard view can be identified on the frames without ambiguity, the stem may name it, as a doctor would ("Tell me when the gallbladder is shown along its length"). The moment it appears still needs the video, so this is not knowledge-answerable. Findings are always described by appearance ("a bright echo with a shadow behind it", not "a stone"), because calling a finding needs a diagnosis. Answers and key facts still rest on what is visible; a name alone is never a key fact.
+
+### 4.1 Not answerable without the video
+
+The text-only blind test (§10.3) showed that many answers follow from the question wording, textbook appearance or the usual course of a scan. Every question must leave the answer to the frames:
+
+- **The question names the target with as little as needed.** It does not state part of the answer: not "where does the red segment lie relative to the two shadow columns" (answer: between them), not "when the needle reaches the wall, what does the wall do" (answer: it dimples).
+- **operation items: prefer no goal in the stem; state it when the next move is otherwise not unique (from 2026-12-10).** Ask what the operator should do next and let the image show why. If several moves would be reasonable without a goal, the stem may state the goal ("to make the structure fill more of the screen, which setting would you change?"); the answer must still be what the doctor actually did (`label_windows`). Such items test goal-to-action knowledge and are marked `knowledge_answerable: "goal_in_stem"`.
+- **Textbook appearance is allowed (from 2026-12-10).** An item whose answer is the typical appearance (kidney cortex darker than the sinus, A-lines, a bright band behind a fluid-filled bladder) counts as an ultrasound-knowledge item and supplements the set; the answer must still hold on the frames at that moment. Prefer, where the video allows, also asking what varies between scans: position, side, direction, extent, number, which of two structures. Avoid yes/no questions whose answer is the default (no fluid, no dilation, needle not yet visible).
+- **Yes/no questions are the exception.** Keep only those whose answer cannot be guessed, and balance yes and no within a video.
+- **comparison, recall and multi_event: directions fixed by the procedure are allowed but marked (from 2026-12-10).** The image usually gets clearer as scanning goes on, fluid spreads after an injection, greyscale comes before colour, long axis before short axis, the needle enters before the injection. Prefer an attribute the course of the scan does not decide (which side changed, where the fluid went, how the shape changed). An item whose answer follows the usual exam order is kept when it matches what happened in the video, and is marked `knowledge_answerable: "exam_order"`.
+- **Knowledge-answerable items are marked, not removed.** `knowledge_answerable` is `"textbook"`, `"exam_order"`, `"goal_in_stem"` or `null`. Results are reported on all items and on the subset with `null` (needs the video). The labels live in `knowledge_answerable.json` (qa_id -> label) and are merged into `qa.jsonl` by `tools/qa_author.py`. On-screen text that gives the answer away is still leakage (section 5), not knowledge.
+- **Key facts carry what only the frames give, where possible.** If the item allows it, at least one key fact states a position, direction, extent or number that a blind guess would not supply.
 
 ## 5. Leakage
 
@@ -173,7 +217,9 @@ Each item carries its scoring windows from the moment it is written.
   "answer_key_facts_zh": ["...", "..."],
   "note_zh": null,
   "generated_by": "claude-code",
-  "review": "unverified"
+  "review": "unverified",
+  "knowledge_answerable": null,
+  "clinical_intent": "dynamic_test"
 }
 ```
 
@@ -193,6 +239,8 @@ Each item carries its scoring windows from the moment it is written.
 | `aggregation` | multi_event only: `order` / `count` / `list` |
 | `multi_mode` | multi_event only: `immediate` / `wait` |
 | `op_kind` | operation only: `next_move` / `correction` / `when_to_stop` / `device` |
+| `knowledge_answerable` | `null` if the answer needs the video; otherwise why ultrasound knowledge alone can answer it: `textbook`, `exam_order` or `goal_in_stem` (section 4.1) |
+| `clinical_intent` | one of the 7 tags of section 2.8; `null` for items written before 2026-12-10 |
 | `review_flag`, `review_flag_zh` | Set by the author when unsure about an item (e.g. an onset second, an inferred cause, a leak workaround): what is uncertain and what to check; `null` otherwise. Cleared when the reviewer settles it |
 | `review` | `unverified` / `approved` / `rejected`, set by human review |
 
@@ -204,14 +252,15 @@ Run on every item after generation:
 2. observation: `query_time` lies inside one of the `evidence_windows`.
 3. recall: all evidence ends before `query_time`; `gap` and `gap_bucket` agree.
 4. comparison: one evidence window contains `query_time` and another ends before it.
-5. multi_event: 2–5 evidence windows; `immediate`: all before `query_time`; `wait`: `query_time < t_ready`, the last evidence is clear by `t_ready`, at least 2 WAIT reasons.
-6. proactive: `query_time < t_appear ≤ t_ready`; at least 2 WAIT reasons, all before `t_ready`.
-7. notification: `query_time < t_appear`; at least 2 WAIT reasons, all before `t_appear`.
+5. multi_event: 2–5 evidence windows; `immediate`: all before `query_time`; `wait`: `query_time < t_ready`, the last evidence is clear by `t_ready`, at least 1 WAIT reason.
+6. proactive: `query_time < t_appear ≤ t_ready`; at least 1 WAIT reason, all before `t_ready`.
+7. notification: `query_time < t_appear`; at least 1 WAIT reason, all before `t_appear`.
 8. No time expressions in questions, answers or key facts.
 9. `answer_key_facts` has 2–4 entries.
 10. Every `evidence_windows` entry ends by `answer_window[0]`; for operation items, `label_windows` start after `query_time`.
 11. English fields contain no Chinese characters.
 12. Across the whole benchmark: recall and comparison each have both short-term and long-term items (counted over the benchmark, not per video).
+13. Items written from 2026-12-10: `clinical_intent` is one of the 7 values of section 2.8.
 
 ## 8. Organ check track (`organ_check`)
 
@@ -220,8 +269,8 @@ A separate track, scored separately and not counted in the seven-type main score
 ### 8.1 When to write one
 
 - The organ or region is certain: stated by the title, a section card or the narration, or unmistakable from the view. The user names it in the question; this is not leakage.
-- The scope (8.2) lasts at least 30 s and contains at least 2 findings with a clean onset. Otherwise do not write one.
-- At most one task per organ segment; a multi-organ video may carry several tasks, one per organ.
+- The scope (8.2) lasts at least 10 s and contains at least 2 findings with a clean onset (the view already on screen at `query_time` may be the first finding). A short scope is fine: the task is "look at this organ and say what is worth noting". Otherwise do not write one.
+- One task per continuous scan segment at most. An organ scanned twice (away for more than 5 s in between) gives two segments, each of which may carry a task; in a multi-organ video each segment of each organ may carry one. A freeze (Freeze pressed, the screen holds one frame) does not split a segment: the target is still on screen, and scanning after the unfreeze belongs to the same segment. A freeze longer than 5 s still ends the current task's scope under 8.2, but no further task is written in that segment.
 
 ### 8.2 Scope: when the task starts and ends
 
@@ -229,7 +278,7 @@ The task lives in `scope = [scope_start, scope_end]` (decision seconds).
 
 - **Start.** `query_time = scope_start`: the first second the target is in view, or the first second after a label interval if labels come first.
 - **End.** `scope_end` is the last second the scan of the target lasts, whichever comes first:
-  1. the probe leaves the target: another organ or region takes over the view, or a title card, section card or slide replaces the ultrasound;
+  1. the probe leaves the target: for more than 5 consecutive seconds the view is not this organ or region (another organ or region, or a title card, section card or slide replaces the ultrasound). `scope_end` is the last second the target was still in view before it left; an absence of 5 s or less stays inside the scope and goes in `scope_gaps`;
   2. the image is lost for more than 5 s (probe lifted, blank, frozen). Shorter losses stay inside the scope and go in `scope_gaps`;
   3. the video ends (then `scope_end` is at most the last second minus 3, so that the summary window fits);
   4. a label is about to appear: `scope_end + 3` must be earlier than the onset of any label that names or marks a finding or a summary key fact.
@@ -269,7 +318,7 @@ Each metric is pooled over all tasks (counts summed, then divided). False statem
 
 ### 8.6 Automatic checks
 
-1. `query_time = scope_start`; `scope_end − scope_start ≥ 30`; `scope_end + 3` within the video.
+1. `query_time = scope_start`; `scope_end − scope_start ≥ 10`; `scope_end + 3` within the video.
 2. 2–6 findings, strictly increasing `t_appear`, all inside the scope; 1–2 key facts each.
 3. Every finding's evidence ends by its `t_appear` and does not overlap `overlays_in_scope`; finding windows do not overlap and none is empty.
 4. At least 2 WAIT reasons, inside the scope and outside all finding windows.
@@ -297,6 +346,18 @@ From the crawl_20261209 videos on (starting with wsxXpEBzG6s), every item except
 - Options share one style and similar length; the correct option must not be clearly the longest. No "all/none of the above"; no option that is partly correct.
 - multi_event order items use permutations as options.
 - Correct letters are balanced within each video: every letter appears between ⌊n/4⌋ − 1 and ⌈n/4⌉ + 1 times.
+
+### 9.2a Who writes the options (from 2026-12-10)
+
+- Claude writes the single-choice items: the correct option plus three distractors, each contradicted by the frames but a plausible answer for someone who has not seen the video (accepts the question's premise, not ruled out by general knowledge, physics or the usual exam order), differing from the correct option only in what the frames decide, with the same form, length, detail and end punctuation. No `absent` options. `option_kinds` is `correct` / `distractor`; `why_false` records what in the frames rules each distractor out.
+- No majority option: vary the same one or two attributes across the four options (for example a 2×2 design), so the correct option does not share clearly more wording with the others than they share with each other.
+- Letters are shuffled with a seed from the item id, then balanced per video so each letter is correct about equally often.
+- The external frame review (`scripts/qa_quality_check.py`, GPT-6.2) checks the open item only; it no longer writes options (`--write-mcq` keeps the old behaviour). Each item gets at most two GPT-6.2 calls in total, retries included (from 2026-12-10; counted in `quality_check/api_calls.jsonl`, and the script refuses a call over the cap):
+  1. **Round 1:** every open item is reviewed once at 1 fps.
+  2. **Claude review:** every item not rated pass is settled by Claude on native-resolution source frames at 2 fps: accept, adjust, reject (with the seconds and what is seen) or drop.
+  3. **Round 2:** items Claude is still unsure about after the fix are reviewed once more at 2 fps (`--fps 2`: half-second frames added around the query, answer window, evidence and labels).
+  4. Claude then makes the final decision on the frames. There is no third call.
+- An open item whose answer is given away by on-screen text, or by the stem beyond a stated goal, is rewritten to ask what only the frames decide, or dropped (rules 4.1, 5); fixing only the options does not help. Knowledge-answerable items (textbook, exam order, goal in the stem) are allowed and marked (rule 4.1), but their distractors must still not be ruled out by plain physics or common sense.
 
 ### 9.3 Scoring (reported separately from the open form)
 
@@ -351,5 +412,9 @@ All ranges are decision seconds. The range `[a, b]` is cut from source second `m
 - **Replacement text carries no seconds.** `suggested_wording` follows section 4 like the items themselves: no seconds or timestamps; earlier content is identified by describing what was on screen, or with relative words such as "earlier", "before", "a moment ago", "a while ago". Such relative wording is the required style and is not reported as an unclear referent by itself. The script checks the replacement text; if it contains a time expression the model is asked to rewrite it once, and the item counts as not checked if it still fails. The reason given for each point (`note`) may cite seconds so that reviewers can find the frames.
 - The review prompt has five parts: role, streaming setting, rules every item must follow (R1–R4, from sections 1, 4 and 5), input, the checks (C1–C9) and output requirements. Its text is `RUBRIC` in the script.
 
-- Frames shown: each evidence window with 5 s either side, plus from 5 s before the question to 5 s after the answer window (or `label_windows`). Frames come from the source video (longest side at most 1280) at the same decision seconds as the aligned frames. At most 80 per call; beyond that, every second of the evidence windows, the query second and the 10 s before answering is kept and the rest are thinned evenly.
+- Frames shown: every second from 3 s before `query_time` to 3 s after the end of the answer window. Evidence-window seconds (and `label_windows` for operation items) outside that range are added one by one, without padding; seconds already inside it are not repeated. Frames come from the source video (longest side at most 1280) at the same decision seconds as the aligned frames. At most 80 per call; beyond that, the evidence and label seconds, the query second, every WAIT-reason second and the answer window with 3 s either side are kept and the rest are sampled evenly.
 - One result file per item under `quality_check/<model>_<batch>/`, with each verdict, its reason, the seconds shown and token usage.
+
+### 10.3 Text-only blind test
+
+`scripts/qa_blind_check.py` asks a model each question without any frame. MCQ are asked three times with the options in different orders (the correct option on a different letter each time); an item is flagged when all three are correct (chance 1/64). Open items other than notification get one blind answer, graded 1–3 against the reference answer; score 3 is flagged. Flags only mark items for rewriting under §4.1; nothing is changed automatically. Results: `quality_check/blind_text_<model>/`, with `summary.json` per type.

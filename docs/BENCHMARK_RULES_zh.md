@@ -14,19 +14,31 @@
 6. **QA 文本一律用英文写。** 问题、WAIT 理由、参考答案、关键要点、备注都用英文。可以在 `*_zh` 字段附中文翻译供审阅，但中文不是源文本。
 7. **所有时间都是模型采样序列上的决策秒。** 模型按 1 fps 取帧：在整数秒 `t` 收到源视频中 PTS ≤ `t` 的最后一帧（`event_retrieval/replay.py`）。标注时看同一组帧：`frames/{video_id}/{t:05d}.jpg` 就是模型在第 `t` 秒收到的画面，`manifest.jsonl` 记录每张图的决策秒、源帧号和实际 PTS（`tools/extract_aligned_frames.py`）。所有时间字段（`query_time`、`t_appear`、`t_ready`、WAIT 时间、证据窗、标注依据窗、判对窗）都按这组帧读取。不要统一平移固定秒数，每个时间以模型实际看到的画面为准。
 
+8. **语音只作出题辅助，不作证据。** 2026-12-10 起出题的视频，先转写讲解语音（`tools/asr_transcribe.py`，faster-whisper large-v3；输出 `asr/<video_id>.json`，分段和逐词时间都按源视频时钟）。出题时转写与画面一起看，用来定位事件、确认结构名称、理解操作者在做什么和为什么。被测模型只收到画面、没有声音，所以每条关键要点仍必须能在画面上看到（原则 2）：只有讲解提到、画面上看不出的内容不出题；转写中的时间要先换算成决策秒再使用。烧录在画面上的字幕仍按屏幕文字处理（第 5 节）。此前已完成的视频不重新出题。
+
 ## 2. 题目类型
 
-共 7 类。时间都用源视频秒。
+分 3 个大类，按模型在提问时刻要做什么来划分；每个大类下有 1 个或多个子类型，共 7 个子类型。时间都用源视频秒。
 
-| 类型 | 问什么 | 提问时 | 关键时间 |
+| 大类 | 模型要做什么 | 子类型 | 题数（2026-12-10） |
 |---|---|---|---|
-| `observation` | 当前画面里的超声内容 | 立即 ANSWER | 证据在当前画面 |
-| `recall` | 过去出现过、现在已经不在画面里的超声发现 | 立即 ANSWER | 回溯距离 |
-| `comparison` | 某个器官/结构现在和之前相比有什么变化 | 立即 ANSWER | 回溯距离 |
-| `multi_event` | 多个超声事件：顺序、计数、列举 | 立即 ANSWER，或先 WAIT 后 ANSWER | 范围；WAIT 时还有可回答时刻 |
-| `operation` | 探头下一步怎么动、怎么纠正、何时停、设备怎么调 | 立即 ANSWER | 依据当前画面和后续真实操作 |
-| `proactive` | 问的内容要等以后才看得到、看清楚 | 先 WAIT，后 ANSWER | 首次出现、可回答时刻 |
-| `notification` | 某个结构/现象出现时通知用户 | 先 WAIT，出现时通知 | 首次出现 |
+| 1. 主动问答（Proactive QA） | 提问时还答不了，要等到画面出现答案再主动作答 | `proactive`；需要等待的 `multi_event` | 139 + 27 |
+| 2. 主动交互（Proactive Interaction） | 目标第一次出现时主动提醒 | `notification` | 204 |
+| 3. 感知与记忆问答（Perception and Memory QA） | 提问时立即回答，靠当前画面或之前看过的内容 | `observation`、`recall`、`comparison`、`operation`；立即作答的 `multi_event` | 262 + 174 + 158 + 132 + 106 |
+
+`multi_event` 按作答方式归入第 1 或第 3 类（`decision_at_query` 为 WAIT 或 ANSWER）。器官检查（第 8 节）是单独的任务线，不属于这 3 类。
+
+7 个子类型：
+
+| 大类 | 子类型 | 问什么 | 提问时 | 关键时间 |
+|---|---|---|---|---|
+| 1 | `proactive` | 问的内容要等以后才看得到、看清楚 | 先 WAIT，后 ANSWER | 首次出现、可回答时刻 |
+| 1 / 3 | `multi_event` | 多个超声事件：顺序、计数、列举 | 立即 ANSWER，或先 WAIT 后 ANSWER | 范围；WAIT 时还有可回答时刻 |
+| 2 | `notification` | 某个结构/现象出现时通知用户 | 先 WAIT，出现时通知 | 首次出现 |
+| 3 | `observation` | 当前画面里的超声内容 | 立即 ANSWER | 证据在当前画面 |
+| 3 | `recall` | 过去出现过、现在已经不在画面里的超声发现 | 立即 ANSWER | 回溯距离 |
+| 3 | `comparison` | 某个器官/结构现在和之前相比有什么变化 | 立即 ANSWER | 回溯距离 |
+| 3 | `operation` | 探头下一步怎么动、怎么纠正、何时停、设备怎么调 | 立即 ANSWER | 依据当前画面和后续真实操作 |
 
 ### 2.1 observation
 
@@ -62,7 +74,7 @@
 - `wait` 模式的要求：
   - 问题里必须写明范围在什么时候结束（扫完某个部位、做完最后一针、换到某个切面），模型据此判断何时回答；
   - 标 `t_ready`：范围内最后一个事件看清、且范围结束标志出现的时刻；
-  - WAIT 理由至少 2 条，说明已经看到哪些、还差什么；
+  - WAIT 理由至少 1 条（2026-12-10 起；之前是 2 条），说明已经看到哪些、还差什么；
   - 评测时间窗同 proactive：在 `[t_ready, t_ready + 10 s]` 内回答且内容正确才算对，早于 `t_ready` 算抢答。
 
 ### 2.5 operation
@@ -86,7 +98,7 @@
   - `t_ready`：采样序列中第一次有足够证据回答的决策秒（结构稳定显示、关键特征可见）。从这时起才 ANSWER。
   - 如需记录原视频中亚秒级的出现时间，单独存为 `t_appear_source_pts`、`t_ready_source_pts`，不替代决策秒。
 - `t_ready` 可以等于 `t_appear`（一出现就看清），但不能早于它。
-- WAIT 理由至少 2 条，要具体：
+- WAIT 理由至少 1 条（2026-12-10 起；之前是 2 条），要具体：
   - 目标没出现时，说明还没看到什么；
   - `t_appear` 到 `t_ready` 之间，说明已经看到但还缺什么（例如“肝脏刚出现，肝肾交界还没显示清楚”）。
 
@@ -97,6 +109,25 @@
 - 标 `t_appear`：采样序列中第一次看见目标的决策秒（见原则 7）。原视频亚秒级出现时间可选地存为 `t_appear_source_pts`。
 - 通知内容很短：确认出现，加一句看到的样子。
 - 和 proactive 的区别：notification 重在**时间准**，在出现那一刻说出现了；proactive 重在**回答内容**，要等看清后答对。
+
+### 2.8 临床意图标签（`clinical_intent`，2026-12-10 起）
+
+题型只决定什么时候答、怎么判分；`clinical_intent` 另外标出医生为什么问这道题。它和题型交叉，不改变判分，用来引导出题和分项报告结果。2026-12-10 起新出的题必须标；此前的题为 `null`，以后再补。
+
+| 标签 | 医生的意图 | 常用题型 | 例子 |
+|---|---|---|---|
+| `view_reached` | 目标切面或结构到位了没有，能不能测量 | notification、proactive | “Tell me when the gallbladder is shown along its length.” |
+| `finding_alert` | 有没有异常（积液、结石、囊性病灶、肿大淋巴结……） | notification、proactive、需等待的 multi_event | “Once the upper abdomen and pelvis have both been scanned, tell me where you see free fluid, if anywhere.” |
+| `dynamic_test` | 动作做完后的结果（加压、呼吸、活动、开彩色、换体位） | proactive、notification | “When the probe presses down, tell me whether this vein closes completely.” |
+| `multi_view` | 跨切面整合（计数、比较、列举、排序） | 需等待的 multi_event | “After both kidneys have been scanned, tell me which one looks longer.” |
+| `tracking` | 跟踪已经看到的东西 | proactive、recall、comparison | “When the probe is turned, tell me whether that dark area is still there.” |
+| `workflow` | 流程：下一步、设备调节、调完是否改善 | operation、proactive | “After the depth is changed, tell me whether the deep wall is now in view.” |
+| `appearance` | 只问画面上看得到的外观 | observation、recall、comparison | “What shape is the dark structure now?” |
+
+- 每道题标一个，取最主要的意图。
+- 出题优先级：内容允许时，每个视频尽量有 `dynamic_test`、`multi_view`、`view_reached` 各 1 道以上。这三类最需要边看边等。
+- `finding_alert` 只在画面上确实看得到异常时出“看到就告诉我”的 notification。整段没有异常时，改成扫完后才答的 proactive 或 multi_event，答案可以是“没有”，但要核对过整个相关区域都看得清。
+- 不出测量数值题：屏幕上的测量数字会泄露答案。可以问“什么时候能测量”（`view_reached`）。
 
 ## 3. 评测时间窗
 
@@ -130,6 +161,19 @@
 - `answer_key_facts` 写 2–4 个关键要点，每条都能独立判断对错。
 - 答案和要点里也不出现秒数。
 - 全部用英文（原则 6），使用标准超声术语（anechoic、hypoechoic、hyperechoic、acoustic shadow、A-lines、in-plane needle、colour Doppler）。
+- **名称（2026-12-10 起）**：器官和标准切面能在画面上无歧义确认时，题干可以直接点名（“胆囊长轴切面出来了告诉我”），像医生那样问；出现时刻仍要看视频才知道，所以不算凭知识可答。病变一律按外观描述（“伴声影的强回声”，不说“结石”），因为认定病变需要诊断。答案和要点仍以看得到的内容为准，单独一个名称不算要点。
+
+### 4.1 不看视频不能答
+
+纯文字盲测（§10.3）发现，很多题从题干措辞、教科书表现或扫查的常规进程就能推出答案。每道题都要把答案留给画面：
+
+- **题干只用指明目标所需的最少描述**，不写出答案的一部分。例如不问“红色段相对两条声影柱在哪里”（答案是在两条之间），不问“针碰到管壁时管壁怎样”（答案是凹陷）。
+- **operation 题尽量不写目的；不写目的时下一步不唯一，可以写出目的（2026-12-10 起）。** 只问下一步该怎么做，让画面说明原因。如果不写目的时有几种操作都合理，题干可以写出目的（“想让结构占满更多屏幕，该调哪个设置？”）；答案仍须是医生实际做的操作（`label_windows`）。这类题考“目的 → 操作”的知识，标为 `knowledge_answerable: "goal_in_stem"`。
+- **允许教科书表现（2026-12-10 起）。** 答案就是典型表现的题（肾皮质比肾窦暗、A 线、充盈膀胱后方的亮带）算超声知识题，作为补充保留；答案仍须在该时刻的画面上成立。视频允许时，也尽量问各次扫查之间会变的内容：位置、哪一侧、走向、范围、数量、两个结构中的哪一个。避免答案为默认情况的是非题（没有积液、没有扩张、针还看不到）。
+- **是非题是例外。** 只保留答案猜不出的，同一视频内“是”和“否”大致平衡。
+- **comparison、recall 和 multi_event：由流程决定的方向允许，但要标记（2026-12-10 起）。** 扫查过程中图像通常越来越清楚，注药后液体会扩散，先灰阶后彩色、先长轴后短轴，先进针后注药。尽量问扫查进程决定不了的属性（哪一侧变了、液体去了哪里、形状怎么变）。答案符合常规检查顺序的题，只要和视频实际发生的一致就保留，标为 `knowledge_answerable: "exam_order"`。
+- **凭知识可答的题只标记、不删除。** `knowledge_answerable` 取 `"textbook"`、`"exam_order"`、`"goal_in_stem"` 或 `null`。结果分别报告全部题目和 `null`（必须看视频）的子集。标记存放在 `knowledge_answerable.json`（qa_id → 标记），由 `tools/qa_author.py` 合并进 `qa.jsonl`。屏幕文字直接给出答案仍算泄露（第 5 节），不算知识。
+- **关键要点尽量写只有画面才能给出的内容。** 题目允许时，至少一条要点写明位置、走向、范围或数量，这些是盲猜给不出的。
 
 ## 5. 防泄露
 
@@ -173,7 +217,9 @@
   "answer_key_facts_zh": ["...", "..."],
   "note_zh": null,
   "generated_by": "claude-code",
-  "review": "unverified"
+  "review": "unverified",
+  "knowledge_answerable": null,
+  "clinical_intent": "dynamic_test"
 }
 ```
 
@@ -193,6 +239,8 @@
 | `aggregation` | 仅 multi_event：`order` / `count` / `list` |
 | `multi_mode` | 仅 multi_event：`immediate` / `wait` |
 | `op_kind` | 仅 operation：`next_move` / `correction` / `when_to_stop` / `device` |
+| `knowledge_answerable` | 答案必须看视频时为 `null`；否则写明为什么凭超声知识就能答：`textbook`、`exam_order` 或 `goal_in_stem`（第 4.1 节） |
+| `clinical_intent` | 第 2.8 节的 7 个标签之一；2026-12-10 之前的题为 `null` |
 | `review_flag`、`review_flag_zh` | 出题者没把握时填写（如起点秒、推断出的原因、泄露的处理方式）：哪里不确定、要看什么；否则为 `null`。复核确认后清空 |
 | `review` | `unverified` / `approved` / `rejected`，由人工审核填写 |
 
@@ -204,14 +252,15 @@
 2. observation：`query_time` 落在某个 `evidence_windows` 内。
 3. recall：证据全部在 `query_time` 之前结束；`gap` 和 `gap_bucket` 一致。
 4. comparison：有一段证据包含 `query_time`，另一段在之前结束。
-5. multi_event：2–5 个证据；`immediate` 时全部早于 `query_time`；`wait` 时 `query_time < t_ready`，最后一个证据在 `t_ready` 前看清，至少 2 条 WAIT 理由。
-6. proactive：`query_time < t_appear ≤ t_ready`；至少 2 条 WAIT 理由，时间都早于 `t_ready`。
-7. notification：`query_time < t_appear`；至少 2 条 WAIT 理由，时间都早于 `t_appear`。
+5. multi_event：2–5 个证据；`immediate` 时全部早于 `query_time`；`wait` 时 `query_time < t_ready`，最后一个证据在 `t_ready` 前看清，至少 1 条 WAIT 理由。
+6. proactive：`query_time < t_appear ≤ t_ready`；至少 1 条 WAIT 理由，时间都早于 `t_ready`。
+7. notification：`query_time < t_appear`；至少 1 条 WAIT 理由，时间都早于 `t_appear`。
 8. 问题、答案、要点里没有时间表达。
 9. `answer_key_facts` 为 2–4 条。
 10. 所有 `evidence_windows` 的结束时间 ≤ `answer_window[0]`；operation 题的 `label_windows` 在 `query_time` 之后。
 11. 英文字段里没有中文字符。
 12. 全部题目汇总后：recall、comparison 各自短期、长期两档都有题（按 benchmark 整体统计，不要求每个视频都有）。
+13. 2026-12-10 起新出的题：`clinical_intent` 取第 2.8 节的 7 个值之一。
 
 ## 8. 器官检查轨（`organ_check`）
 
@@ -220,8 +269,8 @@
 ### 8.1 什么时候出
 
 - 器官或区域确定：标题、章节卡或讲解明说，或切面一看就能确定。用户在问题里点名，不算泄露。
-- 范围（8.2）至少 30 秒，并且至少有 2 个起点清楚的发现。否则不出。
-- 每个器官段最多一题；多器官视频可以出多题，每个器官一题。
+- 范围（8.2）至少 10 秒，并且至少有 2 个起点清楚的发现（`query_time` 时已在画面上的初始切面可以算第一个发现）。范围短也可以：这个任务就是“看看这个器官有什么值得注意的”。否则不出。
+- 按连续扫查段出题，每段最多一题。同一器官被扫过两次（中间离开超过 5 秒）算两段，可以各出一题；多器官视频每个器官的每段各一题。冻结（按下 Freeze，屏幕停在同一帧）不拆段：冻结时屏幕上仍是这个器官，解冻后继续扫的仍属同一段。冻结超过 5 秒会按 8.2 结束当前任务的范围，但同一段里不再另出题。
 
 ### 8.2 范围：任务什么时候开始、什么时候结束
 
@@ -229,7 +278,7 @@
 
 - **开始。** `query_time = scope_start`：目标首次进入画面的那一秒；如果先有一段标签，就是标签撤去后的第一秒。
 - **结束。** `scope_end` 是对该目标的扫查持续到的最后一秒，取以下最早者：
-  1. 探头离开目标：画面换成另一个器官或区域，或者标题卡、章节卡、幻灯片取代了超声画面；
+  1. 探头离开目标：连续 5 秒以上画面不是这个器官或区域（换成别的器官或区域，或标题卡、章节卡、幻灯片取代了超声画面）。`scope_end` 取离开前目标还在画面上的最后一秒；离开不超过 5 秒又回来的，留在范围内，记入 `scope_gaps`；
   2. 图像丢失超过 5 秒（探头抬起、空白、冻结）。较短的丢失留在范围内，记入 `scope_gaps`；
   3. 视频结束（此时 `scope_end` 最多为最后一秒减 3，保证总结判对窗放得下）；
   4. 标签即将出现：`scope_end + 3` 必须早于任何写出或标出发现、总结要点的标签的出现时刻。
@@ -269,7 +318,7 @@
 
 ### 8.6 自动检查
 
-1. `query_time = scope_start`；`scope_end − scope_start ≥ 30`；`scope_end + 3` 在视频时长内。
+1. `query_time = scope_start`；`scope_end − scope_start ≥ 10`；`scope_end + 3` 在视频时长内。
 2. 发现 2–6 条，`t_appear` 严格递增，都在范围内；每条 1–2 个关键要点。
 3. 每个发现的证据在其 `t_appear` 前结束，且不与 `overlays_in_scope` 重叠；各发现的判对窗互不重叠，且都不为空。
 4. 至少 2 条 WAIT 理由，在范围内、且不在任何发现的判对窗内。
@@ -297,6 +346,18 @@
 - 选项文风一致、长短相近，正确项不能明显最长。不用“以上都对/都不对”，不出部分正确的选项。
 - multi_event 顺序题用排列作选项。
 - 每个视频内正确字母均衡：每个字母出现 ⌊n/4⌋ − 1 到 ⌈n/4⌉ + 1 次。
+
+### 9.2a 选项由谁写（2026-12-10 起）
+
+- 单选题由 Claude 写：一个正确项加三个干扰项。每个干扰项都被画面否定，但对没看过视频的人是说得通的答案（接受题干前提，不能靠常识、物理或惯常检查顺序排除），和正确项只在画面才能决定的地方不同，形式、长度、详细程度和句末标点一致。不用 `absent` 类选项。`option_kinds` 为 `correct` / `distractor`；`why_false` 记录画面上排除每个干扰项的依据。
+- 不能有“多数项”：四个选项在同样的一两个属性上变化（例如 2×2 设计），正确项与其他选项共享的措辞不能明显多于其他选项之间。
+- 字母按题号种子打乱，再按视频平衡，使每个字母作为正确项的次数大致相同。
+- 外部原帧复核（`scripts/qa_quality_check.py`，GPT-6.2）只核开放题，不再写选项（`--write-mcq` 保留旧做法）。每道题 GPT-6.2 调用合计最多两次，含重试（2026-12-10 起；记在 `quality_check/api_calls.jsonl`，超过上限脚本会拒绝调用）：
+  1. **第一轮：** 所有开放题按 1 fps 各审一次。
+  2. **Claude 复核：** 没有 pass 的题由 Claude 对照原分辨率帧按 2 fps 裁定：接受、换个改法、驳回（写明是哪几秒、看到了什么）或删题。
+  3. **第二轮：** 修改后 Claude 仍拿不准的题，再按 2 fps 审一次（`--fps 2`：在提问时刻、判对窗、证据和标签附近加入半秒帧）。
+  4. 之后由 Claude 对照画面最终裁定，不再调用第三次。
+- 开放题的答案若被屏幕文字给出，或题干除了写出目的之外还泄露了答案，就改问只有画面能决定的内容，或删题（规则 4.1、5）；只改选项不解决问题。凭知识可答的题（教科书表现、检查顺序、题干写出目的）允许保留并标记（规则 4.1），但干扰项仍不能靠基本物理或常识排除。
 
 ### 9.3 计分（与开放形式分开报告）
 
@@ -351,5 +412,9 @@
 - **替换文本不写秒数。** `suggested_wording` 和题目本身一样遵守第 4 节：不出现秒数和时间戳，更早的内容用画面描述指代，或用 “earlier”“before”“a moment ago”“a while ago” 这类相对说法。这类相对说法是规定写法，审核时不因此判为指代不清。脚本会检查替换文本，含时间表达时让模型重写一次，仍不合格则该题记为未检查。各项判断的理由（`note`）可以写秒数，供复核者定位。
 - 审核提示词分五部分：角色、流式设定、题目必须遵守的规则（R1–R4，对应第 1、4、5 节）、输入、检查项（C1–C9）和输出要求。原文在脚本的 `RUBRIC` 中。
 
-- 给模型的帧：各证据窗前后 5 秒，加提问前 5 秒到判对窗（或 `label_windows`）结束后 5 秒。帧取自源视频（最长边不超过 1280），与对齐帧是同一决策秒。一次最多 80 帧，超出时保留证据窗、提问秒和作答前 10 秒的每一秒，其余均匀抽取。
+- 给模型的帧：从提问前 3 秒到判对窗结束后 3 秒的每一秒。证据窗（operation 题还有 `label_windows`）落在这段之外的秒逐秒补上，不再前后扩展，已在这段之内的不重复。帧取自源视频（最长边不超过 1280），与对齐帧是同一决策秒。一次最多 80 帧，超出时保留证据窗、标注依据窗、提问秒、各 WAIT 理由所在秒和判对窗前 3 秒到结束后 3 秒，其余均匀抽取。
 - 每题一个结果文件，放在 `quality_check/<模型>_<批次>/`，记录各项判断、理由、所用的秒和 token 用量。
+
+### 10.3 纯文字盲测
+
+`scripts/qa_blind_check.py` 不给任何帧，只把题目交给模型。选择题打乱选项问三次（正确项每次在不同字母上），三次全对即标记（随机概率 1/64）。notification 以外的开放题盲答一次，按参考答案打 1–3 分，3 分即标记。标记只用来按 §4.1 改写题目，不自动改动。结果在 `quality_check/blind_text_<模型>/`，`summary.json` 按题型汇总。

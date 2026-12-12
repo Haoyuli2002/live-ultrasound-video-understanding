@@ -90,11 +90,13 @@ class ActionFormat(LogitsProcessor):
 
 class AnswerDecoder:
     """Shared action vocabulary for generation and teacher-forced NTP."""
-    def __init__(self, backbone, *, legacy_tags=False, separate_action_loss=False, token_mean_ntp=False):
+    def __init__(self, backbone, *, legacy_tags=False, separate_action_loss=False, token_mean_ntp=False, wait_eos=False):
         if separate_action_loss and token_mean_ntp:
             raise ValueError("Choose a single training objective")
         self.token_mean_ntp = token_mean_ntp
         self.separate_action_loss = separate_action_loss
+        # Supervise EOS right after a bare <WAIT> so generation stops there.
+        self.wait_eos = wait_eos
         self.backbone = backbone
         if not legacy_tags:
             install_actions(backbone)
@@ -171,7 +173,9 @@ class AnswerDecoder:
             if body.strip():
                 target_ids += self.backbone.tokenizer.encode(" " + body.strip(), add_special_tokens=False)
                 target_ids.append(self.backbone.tokenizer.eos_token_id)
-            # A bare WAIT supervises only the action; no invented reason or immediate EOS target.
+            elif self.wait_eos:
+                target_ids.append(self.backbone.tokenizer.eos_token_id)
+            # Without wait_eos a bare WAIT supervises only the action; no invented reason or EOS target.
             # Classify by GT response and position, never by token identity in the body.
             action_group, body_group = (0, 3) if tag == "<WAIT>" else (1, 2)
             token_groups.extend([action_group] * len(action) + [body_group] * (len(target_ids) - len(action)))
@@ -211,7 +215,7 @@ class AnswerDecoder:
                 action_ce = losses[starts]
                 if endpoint_weights is not None:
                     action_ce = action_ce * action_ce.new_tensor(endpoint_weights)
-                # A bare WAIT has no body target. Give it zero body loss.
+                # A bare WAIT has no body target (or only EOS with wait_eos).
                 body_counts = counts - 1
                 body_positions = torch.ones_like(losses, dtype=torch.bool)
                 body_positions[starts] = False

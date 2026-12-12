@@ -209,6 +209,48 @@ def load_sources(video_map, video_ids, cache_dir, workers):
     return {v: FrameSource.load(cache[v]) for v in video_ids}
 
 
+_PREP = {}
+
+
+def _prep_init(model_path, processor_kwargs, sources):
+    """Worker start-up: CPU-only processor; `sources` is inherited through fork (no copy)."""
+    import torch
+    from transformers import AutoProcessor
+    torch.set_num_threads(2)
+    proc = AutoProcessor.from_pretrained(model_path)
+    proc.tokenizer.padding_side = 'left'
+    _PREP.update(proc=proc, kwargs=dict(processor_kwargs or {}), sources=sources)
+
+
+def _prep_job(specs):
+    """specs: [(video_id, seconds, content)] of one batch -> processor output (same call as QwenVLM.prepare)."""
+    prompts = [(content, [im for _, _, im in _PREP['sources'][v].frames(secs)]) for v, secs, content in specs]
+    return dict(prepare_inputs(_PREP['proc'], prompts, _PREP['kwargs']))
+
+
+def make_prep_pool(workers, model_path, processor_kwargs, sources):
+    """Fork the workers before CUDA is initialised: they inherit the decoded frames and only use the CPU."""
+    import atexit
+    import multiprocessing.process as mpp
+    import shutil
+    import tempfile
+    import torch.multiprocessing as tmp
+    # Tensors come back through Unix sockets created in multiprocessing's temp dir; a long TMPDIR
+    # (run directories on scratch) exceeds the socket path limit, so use a short one.
+    short = tempfile.mkdtemp(prefix='pymp-', dir='/dev/shm' if Path('/dev/shm').is_dir() else '/tmp')
+    atexit.register(shutil.rmtree, short, ignore_errors=True)
+    mpp.current_process()._config['tempdir'] = short
+    return tmp.get_context('fork').Pool(workers, _prep_init, (str(model_path), processor_kwargs, sources))
+
+
+def prepare_inputs(processor, prompts, processor_kwargs):
+    texts = [processor.apply_chat_template([dict(role='user', content=c)], tokenize=False,
+                                           add_generation_prompt=True, enable_thinking=False)
+             for c, _ in prompts]
+    return processor(text=texts, images=[imgs for _, imgs in prompts], padding=True,
+                     return_tensors='pt', **processor_kwargs)
+
+
 class QwenVLM:
     def __init__(self, path, device, attn=None, processor_kwargs=None):
         import torch
@@ -226,13 +268,11 @@ class QwenVLM:
         # InternVL so each 256x256 frame is one 448 tile instead of several crops.
         self.processor_kwargs = dict(processor_kwargs or {})
 
-    def generate(self, prompts, max_new_tokens):
-        """prompts: list of (content list for the user turn, images)."""
-        texts = [self.processor.apply_chat_template([dict(role='user', content=c)], tokenize=False,
-                                                    add_generation_prompt=True, enable_thinking=False)
-                 for c, _ in prompts]
-        inputs = self.processor(text=texts, images=[imgs for _, imgs in prompts], padding=True,
-                                return_tensors='pt', **self.processor_kwargs).to(self.device)
+    def generate(self, prompts, max_new_tokens, inputs=None):
+        """prompts: list of (content list for the user turn, images); or `inputs` already prepared by a worker."""
+        if inputs is None:
+            inputs = prepare_inputs(self.processor, prompts, self.processor_kwargs)
+        inputs = {k: v.to(self.device) for k, v in dict(inputs).items()}
         with self.torch.inference_mode():
             out = self.model.generate(**inputs, do_sample=False, max_new_tokens=max_new_tokens)
         new = out[:, inputs['input_ids'].shape[1]:]
@@ -262,6 +302,7 @@ class Runner:
         self.model, self.args, self.cache = model, args, cache
         self.calls = calls_path.open('a', buffering=1)
         self.progress = None
+        self.pool = None  # optional process pool that prepares batches ahead of the GPU (same processor call)
 
     def run(self, sources, requests, desc=None):
         """requests: (task, mode, t) from any videos; computes missing ones in shared batches.
@@ -277,18 +318,36 @@ class Runner:
         todo.sort(key=lambda r: min(math.floor(r[3]) + 1, self.args.frames))
         bs = self.args.batch_size
         bar = tqdm(total=len(todo), desc=desc, unit='call', mininterval=10, dynamic_ncols=True) if desc else None
-        for i in range(0, len(todo), bs):
-            chunk = todo[i:i + bs]
-            prompts, metas = [], []
+        chunks = iter(todo[i:i + bs] for i in range(0, len(todo), bs))
+        ahead = []
+
+        def submit():
+            chunk = next(chunks, None)
+            if chunk is None:
+                return
+            prompts, metas, specs = [], [], []
             for key, task, mode, t in chunk:
                 source = sources[task['video_id']]
                 secs = select_seconds(observed_seconds(t, source.duration), self.args.frames, self.args.recent)
-                frames = source.frames(secs)
+                if self.pool:
+                    frames = [(s, source.used[s], None) for s in secs]
+                    specs.append((task['video_id'], secs, build_content(frames, task, t, mode)))
+                else:
+                    frames = source.frames(secs)
+                    prompts.append((build_content(frames, task, t, mode), [im for _, _, im in frames]))
                 assert all(pts <= t for _, pts, _ in frames), 'future frame leaked'
-                prompts.append((build_content(frames, task, t, mode), [im for _, _, im in frames]))
                 metas.append((key, task, mode, t, frames))
+            ahead.append((chunk, prompts, metas, self.pool.apply_async(_prep_job, (specs,)) if self.pool else None))
+
+        for _ in range(max(1, self.args.prep_ahead) if self.pool else 1):
+            submit()
+        while ahead:
+            chunk, prompts, metas, job = ahead.pop(0)
+            inputs = job.get() if job else None
+            submit()
             start = time.time()
-            outs = self.model.generate(prompts, self.args.max_new_tokens)
+            outs = (self.model.generate(prompts, self.args.max_new_tokens, inputs=inputs) if job
+                    else self.model.generate(prompts, self.args.max_new_tokens))
             spent = time.time() - start
             for (key, task, mode, t, frames), (text, finish, prompt_tokens) in zip(metas, outs):
                 action, body = parse_decision(text) if mode == 'decide' else (
@@ -459,6 +518,9 @@ def main():
     p.add_argument('--frames', type=int, default=64)
     p.add_argument('--recent', type=int, default=4)
     p.add_argument('--max-new-tokens', type=int, default=96)
+    p.add_argument('--sliding-window', action='store_true',
+                   help='1 fps sliding window: show only the latest --frames seconds (sets --recent = --frames) '
+                        'and describe the frames that way in the prompt')
     p.add_argument('--batch-size', type=int, default=8)
     p.add_argument('--max-late-seconds', type=float, default=None,
                    help='Stop replay this long after answer_time (default: video end, as in our replay)')
@@ -473,7 +535,20 @@ def main():
                    help='JSON dict passed to the processor call, e.g. \'{"crop_to_patches": false}\' for InternVL')
     p.add_argument('--frame-cache', type=Path, help='Decoded-frame cache dir (default: <output>/../frame_cache)')
     p.add_argument('--decode-workers', type=int, default=4)
+    p.add_argument('--prep-workers', type=int, default=0,
+                   help='Processes that run the processor for upcoming batches while the GPU generates '
+                        '(0 = in the main process, as before). Same inputs, only computed earlier.')
+    p.add_argument('--prep-ahead', type=int, default=4, help='Batches prepared ahead (each holds its pixel tensors)')
     args = p.parse_args()
+    if args.sliding_window:
+        # Only the latest `frames` seconds (1 fps) are shown; say so instead of "from the start of the video".
+        global DECIDE_INSTRUCTION, FORCED_INSTRUCTION
+        args.recent = args.frames
+        old = 'Above are frames sampled from the start of the video up to now, each labelled with its time in seconds.'
+        new = (f'Above are the most recent frames of the video, one per second (at most the last {args.frames} '
+               'seconds), each labelled with its time in seconds.')
+        assert old in DECIDE_INSTRUCTION and old in FORCED_INSTRUCTION
+        DECIDE_INSTRUCTION, FORCED_INSTRUCTION = DECIDE_INSTRUCTION.replace(old, new), FORCED_INSTRUCTION.replace(old, new)
 
     holdout = args.holdout.resolve(strict=True)
     tasks = read_jsonl(holdout / 'tasks.jsonl')
@@ -520,7 +595,7 @@ def main():
                    frames=args.frames, recent=args.recent, image_size=IMAGE_SIZE, processor_kwargs=args.processor_kwargs,
                    frame_rule='integer seconds 0..floor(t); latest frame with PTS <= second; '
                               'latest `recent` seconds kept, older uniformly sampled; aspect-preserving pad',
-                   max_new_tokens=args.max_new_tokens, decoding='greedy', batch_size=args.batch_size,
+                   sliding_window=args.sliding_window, max_new_tokens=args.max_new_tokens, decoding='greedy', batch_size=args.batch_size,
                    max_late_seconds=args.max_late_seconds, protocol=args.protocol, decide_instruction=DECIDE_INSTRUCTION,
                    forced_instruction=FORCED_INSTRUCTION, video_filter=args.video, limit_tasks=args.limit_tasks,
                    argv=sys.argv)
@@ -528,8 +603,10 @@ def main():
 
     frame_cache = (args.frame_cache or out.parent / 'frame_cache').resolve()
     sources = load_sources(video_map, sorted(by_video), frame_cache, args.decode_workers)
+    pool = make_prep_pool(args.prep_workers, args.model, args.processor_kwargs, sources) if args.prep_workers else None
     model = QwenVLM(args.model, args.device, args.attn, args.processor_kwargs)
     runner = Runner(model, args, calls_path, cache)
+    runner.pool = pool
     progress_path, t0 = out / 'progress.json', time.time()
 
     def progress(rec):

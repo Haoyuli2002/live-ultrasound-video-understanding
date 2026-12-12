@@ -19,7 +19,7 @@ def duration(seconds):
 class TrainingProgress:
     def __init__(self, run, *, examples, batch_size, world_size, accumulation, epochs,
                  completed_epochs=0, holdout=False, save_every=1, log_every=10,
-                 log_seconds=30, enabled=True, clock=time.monotonic, emit=print):
+                 log_seconds=30, enabled=True, clock=time.monotonic, emit=print, steps_per_epoch=None):
         if min(examples, batch_size, world_size, accumulation, epochs, save_every, log_every, log_seconds) <= 0:
             raise ValueError('Progress counts/intervals must be positive')
         if not 0 <= completed_epochs <= epochs:
@@ -27,7 +27,8 @@ class TrainingProgress:
         self.enabled, self.clock, self.emit = enabled, clock, emit
         self.run = Path(run)
         self.examples, self.epochs = examples, epochs
-        self.steps_per_epoch = math.ceil(examples / (batch_size * world_size * accumulation))
+        # Sharded data parallel training passes its own count (the longest rank shard sets the update count).
+        self.steps_per_epoch = steps_per_epoch or math.ceil(examples / (batch_size * world_size * accumulation))
         self.total = self.steps_per_epoch * epochs
         self.step = self.initial_step = completed_epochs * self.steps_per_epoch
         self.epoch = completed_epochs

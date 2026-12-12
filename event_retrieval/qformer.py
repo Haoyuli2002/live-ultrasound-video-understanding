@@ -64,8 +64,8 @@ class EventQFormers(nn.Module):
         # Defaults: 28+2 (v3), 20+4 (v2), 24 pooled. An explicit 30-frame window with 4 raw frames gives 26+4.
         if recent_window is None:
             recent_window = 30 if count == 2 else 24
-        if recent_window not in (24, 30) or recent_window <= count:
-            raise ValueError("Expected a 24 or 30 frame recent window")
+        if recent_window not in (24, 28, 30) or recent_window <= count:
+            raise ValueError("Expected a 24, 28 or 30 frame recent window")
         self.recent_window = recent_window
         position_count = max(24, self.recent_window - count)
         if self.frame_positions.size(0) != position_count:

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>训练追踪 · Event Retrieval</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f4ef;color:#242d2a;font:15px/1.5 "IBM Plex Sans","Noto Sans SC",system-ui,sans-serif}
+main{max-width:1280px;margin:auto;padding:40px 32px 64px}header,.toolbar,.legend,.choices{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;border-bottom:1px solid #aeb9b0;padding-bottom:18px}h1{font-size:clamp(28px,4vw,44px);margin:0;letter-spacing:-.04em}h2{font-size:19px;margin:0}time,.muted,.axis{color:#5d6862;font-size:13px}fieldset{border:0;padding:0;margin:0;min-width:0}legend,label{font-size:13px;color:#51605a}legend{padding:0 0 5px}
+.toolbar{gap:20px 34px;margin:24px 0}.choices{gap:3px}button,select{font:inherit;background:#fff;border:1px solid #c6cfc6;border-radius:4px;padding:5px 12px;color:#33433e;cursor:pointer}
+button[aria-pressed=true]{background:#244b42;color:#fff;border-color:#244b42}button:focus-visible,select:focus-visible{outline:3px solid #a76b18;outline-offset:2px}
+label select{display:block;margin-top:5px}.plots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+article,.table-wrap{border:1px solid #d6ddd4;border-radius:8px;background:#fff}article{padding:17px 18px 8px;min-width:0}
+svg{display:block;width:100%;height:auto}.axis{fill:#637068;font:12px system-ui}.legend{gap:8px 18px;padding:12px 0;color:#45534b;font-size:13px}.key{display:inline-flex;align-items:center;gap:5px}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;flex:none}
+.table-wrap{overflow:auto;margin-top:5px}table{border-collapse:collapse;width:100%;text-align:left;font-size:13px;font-variant-numeric:tabular-nums}th,td{padding:10px 12px;border-bottom:1px solid #e6e9e3;vertical-align:top}th{white-space:nowrap;color:#56645e;font-weight:600;background:#f8faf6}tr:last-child td{border-bottom:0}td:nth-child(n+2){white-space:nowrap}.sub{display:block;color:#66736d;font-size:12px;margin-top:2px}.state{color:#246250}.fail{color:#a34832}.empty{color:#64736c;padding:35px 0;text-align:center}.hint{margin:14px 0 0;color:#64736b;font-size:12px}
+@media(max-width:780px){main{padding:22px 14px}.plots{grid-template-columns:1fr}.toolbar{gap:16px}.table-wrap{margin-top:10px}}
+</style></head>
+<body><main><header><h1>训练追踪</h1><time id="stamp"></time></header>
+<section class="toolbar" aria-label="训练筛选">
+<fieldset><legend>训练范围</legend><div class="choices" id="version"></div></fieldset>
+<fieldset><legend>模型参数量</legend><div class="choices" id="size"></div></fieldset>
+<label>领域<select id="domain"><option value="all">全部领域</option><option value="general">通用视频</option><option value="ultrasound">超声视频</option></select></label>
+</section>
+<div class="plots"><article><h2>Train loss <span class="muted">EMA 0.9</span></h2><div id="train"></div></article>
+<article><h2>Holdout loss</h2><div id="holdout"></div></article></div>
+<div class="legend" id="legend" aria-live="polite"></div>
+<div class="table-wrap"><table><thead><tr><th>运行</th><th>版本 / 参数</th><th>状态</th><th>优化步数</th><th>最新 train loss</th><th>最新 holdout loss</th><th>Slurm</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="hint">横轴为优化器更新步数。当前训练使用每次更新的 token 加权 train loss，历史运行缺少该记录时使用最后一个 microbatch 的 loss。Holdout 点对应实际评测。</p>
+</main><script type="application/json" id="data">__TRACKER_DATA__</script>
+<script>
+'use strict';
+const data=JSON.parse(document.getElementById('data').textContent);
+const state={version:data.runs.some(r=>r.current_coverage)?'current':'any',size:'any',domain:'all'};
+const palette=['#087c66','#ac522a','#4661ac','#8d5194','#527b24','#925659','#846819','#277898','#6f628b','#64646a'];
+const ids=data.runs.map(r=>r.run).sort();
+const color=id=>palette[ids.indexOf(id)%palette.length];
+const $=id=>document.getElementById(id);
+const statusNames={running:'运行中',failed:'失败',done:'完成',stopped:'已停止',stalled:'进度待核实',waiting:'等待'};
+const phases={indexing:'检查索引',holdout:'验证',checkpoint:'存档',mid_checkpoint:'存档',initializing:'加载'};
+function buttonGroup(id,options){
+  for(const [key,label] of options){
+    const button=document.createElement('button');button.type='button';button.textContent=label;button.dataset.value=key;
+    button.addEventListener('click',()=>{state[id]=key;render()});$(id).append(button);
+  }
+}
+function selected(r){
+  const version=state.version==='any'||(state.version==='current'?r.current_coverage:r.model_line===state.version);
+  const size=state.size==='any'||r.model.split(/\s+/).slice(-1)[0].toLowerCase()===state.size;
+  return version&&size&&(state.domain==='all'||state.domain===r.domain);
+}
+const fmt=x=>Number.isFinite(x)?x.toFixed(3):'—';
+function node(tag,text,cls){
+  const el=document.createElement(tag);if(text!=null)el.textContent=text;if(cls)el.className=cls;return el;
+}
+function dot(id){const el=node('span',null,'dot');el.style.backgroundColor=color(id);return el}
+const ns='http://www.w3.org/2000/svg';
+function svg(tag,attrs,text){
+  const el=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))el.setAttribute(k,v);
+  if(text!=null)el.textContent=text;return el;
+}
+function plot(id,field,runs){
+  const box=$(id);box.replaceChildren();const lines=runs.map(run=>({run,points:(curvesByRun.get(run.run)||[]).filter(p=>Number.isFinite(p[field]))})).filter(s=>s.points.length);
+  if(!lines.length){box.append(node('p','所选运行暂无该项 loss','empty'));return}
+  const points=lines.flatMap(s=>s.points);const vals=points.map(p=>p[field]);const lo=Math.min(...vals),hi=Math.max(...vals);
+  const yPad=Math.max((hi-lo)*.10,.015);const min= Math.max(0,lo-yPad),max=hi+yPad;
+  const last=Math.max(1,...points.map(p=>p.step));const width=540,height=235,left=50,right=16,top=14,bottom=44;
+  const x=s=>left+(width-left-right)*s/last;const y=v=>top+(height-top-bottom)*(max-v)/(max-min);
+  const graph=svg('svg',{viewBox:'0 0 '+width+' '+height,role:'img','aria-label':id==='train'?'训练损失随优化步数变化':'Holdout 损失随优化步数变化'});box.append(graph);
+  for(let i=0;i<5;i++){
+    const v=min+(max-min)*i/4,pos=y(v);
+    graph.append(svg('line',{x1:left,x2:width-right,y1:pos,y2:pos,stroke:'#e2e8e1'}),svg('text',{x:left-8,y:pos+4,'text-anchor':'end',class:'axis'},v.toFixed(2)));
+  }
+  for(const step of new Set([0,Math.round(last/2),last])){
+    graph.append(svg('text',{x:x(step),y:height-bottom+19,'text-anchor':'middle',class:'axis'},step.toLocaleString('en-US')));
+  }
+  graph.append(svg('text',{x:(left+width-right)/2,y:height-3,'text-anchor':'middle',class:'axis'},'优化步数'));
+  for(const {run,points:series} of lines){
+    const stroke=color(run.run);
+    graph.append(svg('polyline',{points:series.map(p=>x(p.step)+','+y(p[field])).join(' '),fill:'none',stroke,'stroke-width':2,'stroke-linejoin':'round'}));
+    for(const p of (id==='holdout'?series:series.slice(-1))){
+      const circle=svg('circle',{cx:x(p.step),cy:y(p[field]),r:3,fill:stroke});circle.append(svg('title',{},run.label+' · step '+p.step+' · '+fmt(p[field])));graph.append(circle);
+    }
+  }
+}
+const curvesByRun=new Map();for(const p of data.curves){if(!curvesByRun.has(p.run))curvesByRun.set(p.run,[]);curvesByRun.get(p.run).push(p)}
+function render(){
+  for(const id of ['version','size'])for(const b of $(id).children)b.setAttribute('aria-pressed',String(b.dataset.value===state[id]));
+  const runs=data.runs.filter(selected);plot('train','loss_ema',runs);plot('holdout','holdout_loss',runs);
+  $('legend').replaceChildren();$('rows').replaceChildren();
+  for(const r of runs){
+    const key=node('span',null,'key');key.append(dot(r.run),document.createTextNode(r.label));$('legend').append(key);
+    const tr=node('tr');const label=node('td',r.label);if(r.note)label.title=r.note;
+    label.append(node('small',r.hardware||r.data,'sub'));
+    const stat=node('td',statusNames[r.status]||r.status,r.status==='failed'?'fail':'state');
+    if(r.status==='running'&&phases[r.phase])stat.append(node('small',phases[r.phase],'sub'));
+    if(r.alert)stat.title=r.alert;
+    const steps=node('td',r.step==null?'—':r.step.toLocaleString('en-US')+' / '+r.total_steps.toLocaleString('en-US'));
+    if(r.percent!=null)steps.append(node('small',r.percent.toFixed(1)+'%','sub'));
+    const val=node('td',fmt(r.holdout_latest));if(r.holdout_latest_step!=null)val.append(node('small','step '+r.holdout_latest_step,'sub'));
+    const job=node('td',r.job||'—');
+    if(r.continuation_job&&r.continuation_job!==r.job)job.append(node('small','接续 '+r.continuation_job+(r.continuation_state==='PENDING'?' · 排队中':''),'sub'));
+    tr.append(label,node('td',r.model_line+' / '+r.model),stat,steps,node('td',fmt(r.train_latest)),val,job);$('rows').append(tr);
+  }
+  if(!runs.length){const tr=node('tr');const td=node('td','没有匹配的运行。','empty');td.colSpan=7;tr.append(td);$('rows').append(tr)}
+}
+buttonGroup('version',[['current','本轮 coverage_v1'],['v1','v1'],['v2','v2'],['any','全部版本']]);
+buttonGroup('size',[['any','全部参数量'],['2b','2B'],['4b','4B']]);
+$('domain').addEventListener('change',e=>{state.domain=e.target.value;render()});
+$('stamp').textContent='采集于 '+new Intl.DateTimeFormat('zh-CN',{timeZone:'Europe/Berlin',dateStyle:'medium',timeStyle:'medium'}).format(new Date(data.at))+'（柏林）';
+render();
+</script></body></html>

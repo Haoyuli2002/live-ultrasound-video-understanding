@@ -1,4 +1,7 @@
-"""Recreate adapter modules for the compact Qwen3.5-9B evaluation checkpoints."""
+"""LoRA adapters on the Qwen3.5 language model plus WAIT/ANSWER embedding rows.
+
+Used by training (`--lora-rank`, fresh zero-initialised B so the start equals the base model) and by
+evaluation, which recreates the same modules before restore() loads the adapter tensors."""
 import torch
 from torch import nn
 from torch.nn import functional as F

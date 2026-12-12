@@ -11,17 +11,25 @@ def token_ids(backbone):
     return {s: backbone.tokenizer.convert_tokens_to_ids(s) for s in ACTIONS}
 
 
-def save(path, towers, backbone, optimizer, epoch, config):
+def save(path, towers, backbone, optimizer, epoch, config, mid=None):
     if config.get("raw_recent_frames", 0) != towers.raw_recent_frames:
         raise ValueError("Checkpoint configuration must record the recent frame layout")
     language = backbone.model.model.language_model
     head = backbone.model.get_output_embeddings()
     tied = head.weight.data_ptr() == backbone.model.get_input_embeddings().weight.data_ptr()
     state = dict(version=1, config=config, epoch=epoch, actions=token_ids(backbone),
-                 towers=towers.state_dict(), language=language.state_dict(),
-                 head=None if tied else head.state_dict(), optimizer=optimizer.state_dict(),
+                 towers=towers.state_dict(), optimizer=optimizer.state_dict(),
                  cpu_rng=torch.get_rng_state(),
                  gpu_rng=torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [])
+    if config.get("language_adaptation"):
+        # LoRA: the frozen language model is the original snapshot; keep only the trained adapter tensors.
+        state.update(version=2, language_adapters={name: p.detach() for name, p in backbone.model.named_parameters()
+                                                   if p.requires_grad})
+    else:
+        state.update(language=language.state_dict(), head=None if tied else head.state_dict())
+    if mid is not None:
+        # Mid-epoch position: samples consumed and running loss sums of the unfinished epoch.
+        state['mid'] = mid
     tmp = path.with_suffix('.tmp')
     try:
         torch.save(state, tmp)
@@ -52,6 +60,12 @@ def save_epoch(run, towers, backbone, optimizer, epoch, config):
     finally:
         temporary.unlink(missing_ok=True)
     return archive
+
+
+def mid_position(path):
+    """Epoch and in-epoch position stored by a mid-epoch save, without loading the tensors."""
+    state = torch.load(path, map_location='cpu', weights_only=True, mmap=True)
+    return state['epoch'], state['mid']
 
 
 def restore(path, towers, backbone, optimizer=None, config=None):

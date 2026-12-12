@@ -4,6 +4,7 @@ from pathlib import Path
 
 import torch
 import torch.distributed as dist
+from torch._utils import _flatten_dense_tensors, _unflatten_dense_tensors
 from torch.nn.parallel import DistributedDataParallel
 
 from .index import EventIndex
@@ -45,6 +46,56 @@ class CPUAdamW:
 
     def load_state_dict(self, state):
         self.host.load_state_dict(state)
+
+
+class GradSync:
+    """Manual data parallelism for the streaming (v1 uniform / v2 recurrent) path.
+
+    Every rank trains its own shard of whole videos with the single-process loop; at each optimizer update
+    the summed gradients and target-token counts are all-reduced, so the update equals one global token-mean
+    NTP step. Ranks with fewer updates join the remaining ones with empty gradients (`updates` is the common
+    count). Parameters without a gradient on every rank keep grad None, as in single-process training.
+    """
+
+    def __init__(self, params, *, updates, total_rows, bucket_elements=1 << 26):
+        self.params = [p for p in params if p.requires_grad]
+        self.updates, self.total_rows = updates, total_rows
+        self.world = dist.get_world_size()
+        self.bucket_elements = bucket_elements
+
+    def reduce(self, tensor):
+        dist.all_reduce(tensor)
+        return tensor
+
+    @torch.no_grad()
+    def __call__(self, local_tokens):
+        """Sum gradients over ranks in place and return the global token count of this update."""
+        if not self.params:
+            return self.reduce(local_tokens.detach().clone())
+        device = self.params[0].device
+        present = torch.tensor([p.grad is not None for p in self.params], dtype=torch.int32, device=device)
+        dist.all_reduce(present)
+        grads = []
+        for p, seen in zip(self.params, present.tolist()):
+            if not seen:
+                p.grad = None
+                continue
+            if p.grad is None:
+                p.grad = torch.zeros_like(p)
+            grads.append(p.grad)
+        bucket, size = [], 0
+        for grad in grads + [None]:
+            if grad is not None and (not bucket or (grad.dtype == bucket[0].dtype and size + grad.numel() <= self.bucket_elements)):
+                bucket.append(grad)
+                size += grad.numel()
+                continue
+            if bucket:
+                flat = _flatten_dense_tensors(bucket)
+                dist.all_reduce(flat)
+                for g, value in zip(bucket, _unflatten_dense_tensors(flat, bucket)):
+                    g.copy_(value)
+            bucket, size = ([grad], grad.numel()) if grad is not None else ([], 0)
+        return self.reduce(local_tokens.detach().clone().to(device))
 
 
 class JointLoss(torch.nn.Module):

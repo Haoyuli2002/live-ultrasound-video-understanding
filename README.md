@@ -9,6 +9,30 @@ Streaming video question answering: a model watches a video second by second, wa
 | Streaming ultrasound | A benchmark for streaming ultrasound video understanding (MICCAI submission), and the Event Retrieval model evaluated on it | `main` |
 | General video | The same model trained and evaluated on general streaming-video data (OneStreamer, OVO-Bench, ProReady-QA) | branch `general-video` |
 
+## Start here
+
+Status on 2026-12-12: all 106 benchmark candidate videos have been processed (89 kept, 1,202 open-ended items, 770 multiple-choice), and no item has been reviewed by a human yet; the model results so far are preliminary; the next model version (v3.1) is finalised as a design and not implemented.
+
+**To review the project** (about an hour):
+
+1. This page.
+2. The kickoff document, a ten-section overview with a worked example and the preliminary results. It is a private claude.ai page; ask the owner for access. Link in [progress/README.md](progress/README.md).
+3. [docs/BENCHMARK_RULES_en.md](docs/BENCHMARK_RULES_en.md): what a benchmark item is and how an answer is scored.
+4. [progress/README.md](progress/README.md): current size of the benchmark, the progress records and the review pages.
+5. [progress/V3_DESIGN_zh.md](progress/V3_DESIGN_zh.md) (Chinese): the planned model and the measurements behind it.
+
+**To start working in the repository** (a new contributor or an AI agent), read in this order:
+
+1. [CLAUDE.md](CLAUDE.md): the two active lines, what is historical, the environment and the conventions.
+2. [AGENTS.md](AGENTS.md): binding rules. Update `programs.md` before every training submission and every commit; checkpoints go on scratch; one checkpoint per epoch.
+3. [docs/WORKSPACE.md](docs/WORKSPACE.md): what lives where, in the repository and on scratch.
+4. The last screen of [programs.md](programs.md): what happened most recently. The file is a long append-only log; read the end, not the whole.
+5. For benchmark work: [docs/BENCHMARK_RULES_en.md](docs/BENCHMARK_RULES_en.md), then [docs/qa_pipeline/README.md](docs/qa_pipeline/README.md) for how items are written and checked.
+6. For model work: [event_retrieval/README.md](event_retrieval/README.md), [event_retrieval/EVALUATION_PROTOCOL_zh.md](event_retrieval/EVALUATION_PROTOCOL_zh.md), then [progress/V3_DESIGN_zh.md](progress/V3_DESIGN_zh.md). For general video also [general_video/README.md](general_video/README.md).
+7. Run the unit tests in [Setup](#setup) to confirm the environment.
+
+Rules that are easy to break: benchmark videos never enter training data; never commit data, checkpoints or `.env`; do not move `endtoend/`, `StreamReady/` or `results/streamready_e2e_setup/deps`; leave running jobs of other sessions alone; keep the two language versions of the benchmark rules in sync.
+
 ## Streaming ultrasound benchmark
 
 - **Rules**: [docs/BENCHMARK_RULES_en.md](docs/BENCHMARK_RULES_en.md) ([中文](docs/BENCHMARK_RULES_zh.md)). Seven question types (observation, recall, comparison, multi-event, operation, proactive, notification), scoring windows on a 1 fps decision clock, an organ-check track and multiple-choice companions.
@@ -26,6 +50,8 @@ Code and documentation: [`event_retrieval/`](event_retrieval/README.md). At each
 | Short Q-Former | A summary of the recent frames |
 | Direct frames | The newest frames as raw visual tokens |
 
+Model lines: **v1** reads uniformly sampled history without retrieval; **v2** keeps a recurrent long memory updated every 24 s; both are trained on the general-video line. **v3** is one model that segments the stream into events, scores which stored events are relevant to a question, and answers while citing the segments it relied on (every event keeps its own 32 tokens); it is a design only, see [progress/V3_DESIGN_zh.md](progress/V3_DESIGN_zh.md). **v3.1**, the version to build first (finalised 2026-12-12), replaces learned segmentation with fixed 24 s windows: each finished window is encoded once into 32 tokens, the same Qwen scores every window against the question (log P(Yes) − log P(No), trained with binary cross-entropy), up to 8 windows with a positive score are read in time order, and the answer cites them. The table above describes the structure used for the ultrasound results so far.
+
 - Evaluation protocol: [event_retrieval/EVALUATION_PROTOCOL_zh.md](event_retrieval/EVALUATION_PROTOCOL_zh.md).
 - Benchmark replay: `event_retrieval/bench_replay.py`, `event_retrieval/organ_check_replay.py`.
 - Baselines: [`offline_baseline/`](offline_baseline) (offline VLMs called once per second) and [`online_baseline/`](online_baseline) (Dispider, VideoLLM-online, Streamo).
@@ -33,7 +59,7 @@ Code and documentation: [`event_retrieval/`](event_retrieval/README.md). At each
 
 ## General video
 
-`general_video/` lives on the `general-video` branch and reuses the Event Retrieval implementation on `main`; its data and runs are under scratch `cluster_data/general_video/`.
+`general_video/` lives on the `general-video` branch and reuses the Event Retrieval implementation on `main`; its data and runs are under scratch `cluster_data/general_video/`. Ultrasound and general-video results are evaluated and reported separately. See [general_video/README.md](general_video/README.md) on that branch.
 
 ## Setup
 

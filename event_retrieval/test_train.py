@@ -88,6 +88,101 @@ class JointTrainingTests(unittest.TestCase):
             records = [json.loads(line) for line in (Path(tmp)/'progress/progress.jsonl').read_text().splitlines()]
             self.assertTrue(any(r['global_step']==2 and r['phase']=='holdout' for r in records))
 
+    def test_mid_epoch_resume_matches_uninterrupted_epoch(self):
+        import copy
+        ctx = DecisionContext('w10', 0, 4, 0, 4)
+        torch.manual_seed(5)
+        prepared = [(torch.randn(5, 4, 32), torch.randn(1, 2, 4, 32), torch.ones(1, 2, dtype=torch.bool), ctx,
+                     '<WAIT>' if i % 3 else '<ANSWER> w11 w12') for i in range(12)]
+        with tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / 'video.mp4';video.touch()
+            rows = [dict(video_id=f'v{i % 3}', video_path=str(video), current_time=4, key=i) for i in range(12)]
+            def execute(resume_from=None):
+                torch.manual_seed(42)
+                bb, towers, decoder = components();decoder.token_mean_ntp = True;decoder.wait_eos = True
+                opt = joint_optimizer(bb, towers, 1e-3, 1e-3)
+                snaps = []
+                def capture(processed, loss_sums, ce_sums, **_):
+                    snaps.append(dict(processed=processed, loss_sums=loss_sums.detach().cpu().clone(),
+                                      ce_sums=ce_sums.detach().cpu().clone(),
+                                      params=[p.detach().clone() for m in (bb, towers) for p in m.parameters()],
+                                      opt=copy.deepcopy(opt.state_dict()), rng=torch.get_rng_state()))
+                resume = None
+                if resume_from is not None:
+                    with torch.no_grad():
+                        for p, v in zip([p for m in (bb, towers) for p in m.parameters()], resume_from['params'], strict=True):
+                            p.copy_(v)
+                    opt.load_state_dict(resume_from['opt']);torch.set_rng_state(resume_from['rng'])
+                    resume = dict(processed=resume_from['processed'], loss_sums=resume_from['loss_sums'], ce_sums=resume_from['ce_sums'])
+                metrics = {}
+                with patch('event_retrieval.train.EventIndex', return_value=SimpleNamespace(eof=5,close=lambda:None)), \
+                     patch('event_retrieval.train.index_source', return_value='fixture'), \
+                     patch('event_retrieval.train.prepare_decision', side_effect=lambda index,row,*a,**kw:prepared[row['key']]):
+                    value = run_split(rows, Path(tmp), Path(tmp), towers, decoder, opt, seed=9, batch_size=2,
+                                      gradient_accumulation=2, metrics=metrics, resume=resume, on_update=capture)
+                return value, metrics, [p.detach().clone() for m in (bb, towers) for p in m.parameters()], snaps
+            full_loss, full_metrics, full_params, snaps = execute()
+            # 12 rows, 4 per update: snapshots after updates 1 and 2, none after the last.
+            self.assertEqual([s['processed'] for s in snaps], [4, 8])
+            for snap in snaps:
+                loss, metrics, params, later = execute(snap)
+                self.assertEqual([s['processed'] for s in later], [p for p in (8,) if p > snap['processed']])
+                self.assertEqual(loss, full_loss);self.assertEqual(metrics, full_metrics)
+                for a, b in zip(full_params, params, strict=True):torch.testing.assert_close(a, b, rtol=0, atol=0)
+            with self.assertRaises(ValueError):
+                execute(dict(snaps[0], processed=3))
+
+    def test_token_budget_splits_microbatches_without_changing_updates(self):
+        from event_retrieval import train as T
+        ctx = DecisionContext('w10', 0, 4, 0, 4)
+        long_ctx = DecisionContext(' '.join(['w10'] * 40), 0, 4, 0, 4)
+        torch.manual_seed(6)
+        prepared = [(torch.randn(5, 4, 32), torch.randn(1, 2, 4, 32), torch.ones(1, 2, dtype=torch.bool),
+                     long_ctx if i in (2, 3, 9) else ctx, '<WAIT>' if i % 3 else '<ANSWER> w11 w12') for i in range(12)]
+        with tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / 'video.mp4';video.touch()
+            rows = [dict(video_id=f'v{i % 3}', video_path=str(video), current_time=4, key=i) for i in range(12)]
+            def execute(budget):
+                torch.manual_seed(42)
+                bb, towers, decoder = components();decoder.token_mean_ntp = True
+                towers.set_raw_recent_frames(2)
+                # Dropout masks depend on how rows are grouped; compare the objective without them.
+                for m in towers.modules():
+                    if isinstance(m, torch.nn.Dropout): m.p = 0.0
+                opt = joint_optimizer(bb, towers, 1e-3, 1e-3)
+                sizes = []
+                original = T.batch_step
+                def spy(examples, *a, **kw):
+                    cost = max(T.example_tokens(e, towers, bb.tokenizer) for e in examples)
+                    sizes.append((len(examples), kw['finish_update'], cost));return original(examples, *a, **kw)
+                with patch('event_retrieval.train.EventIndex', return_value=SimpleNamespace(eof=5,close=lambda:None)), \
+                     patch('event_retrieval.train.index_source', return_value='fixture'), \
+                     patch('event_retrieval.train.batch_step', side_effect=spy), \
+                     patch('event_retrieval.train.prepare_decision', side_effect=lambda index,row,*a,**kw:prepared[row['key']]):
+                    loss = run_split(rows, Path(tmp), Path(tmp), towers, decoder, opt, seed=9, batch_size=4,
+                                     gradient_accumulation=2, max_batch_tokens=budget)
+                return loss, sizes, [p.detach().clone() for m in (bb, towers) for p in m.parameters()]
+            base_loss, base_sizes, base = execute(0)
+            self.assertEqual([(n, f) for n, f, _ in base_sizes], [(4, False), (4, True), (4, True)])
+            short = T.example_tokens(prepared[0], SimpleNamespace(raw_recent_frames=2), components()[0].tokenizer)
+            longer = T.example_tokens(prepared[2], SimpleNamespace(raw_recent_frames=2), components()[0].tokenizer)
+            self.assertGreater(longer, short)
+            # Room for four short rows but only one long row per microbatch.
+            loss, sizes, params = execute(4 * short)
+            self.assertEqual(sum(n for n, _, _ in sizes), 12)
+            self.assertEqual([f for _, f, _ in sizes].count(True), 2)
+            self.assertTrue(all(n * c <= 4 * short or n == 1 for n, _, c in sizes))
+            self.assertTrue(any(n == 1 and c == longer for n, _, c in sizes))
+            self.assertGreater(len(sizes), len(base_sizes))
+            # Updates end exactly where they did: after rows 8 and 12.
+            ends, seen = [], 0
+            for n, finish, _ in sizes:
+                seen += n
+                if finish: ends.append(seen)
+            self.assertEqual(ends, [8, 12])
+            torch.testing.assert_close(loss, base_loss, rtol=1e-5, atol=1e-6)
+            for a, b in zip(base, params, strict=True):torch.testing.assert_close(a, b, rtol=1e-4, atol=1e-6)
+
     def test_holdout_batch_sizes_preserve_token_weighting(self):
         torch.manual_seed(41)
         bb, towers, decoder = components()
@@ -129,9 +224,10 @@ class JointTrainingTests(unittest.TestCase):
         features = (torch.randn(5, 4, 32), torch.randn(1, 2, 4, 32),
                     torch.ones(1, 2, dtype=torch.bool), ctx)
         # Unequal lengths, missing classes, WAIT reasons and an action token in body.
-        for targets in (['<WAIT>', '<ANSWER> w11 w12', '<WAIT> w13', '<ANSWER> <WAIT>'],
-                        ['<WAIT>'], ['<ANSWER> w11']):
-            with self.subTest(targets=targets):
+        cases = (['<WAIT>', '<ANSWER> w11 w12', '<WAIT> w13', '<ANSWER> <WAIT>'], ['<WAIT>'], ['<ANSWER> w11'])
+        for wait_eos, targets in [(w, t) for w in (False, True) for t in cases]:
+            with self.subTest(targets=targets, wait_eos=wait_eos):
+                decoder.wait_eos = wait_eos
                 rows = [(*features, target) for target in targets]
                 logits = []
                 hook = bb.model.get_output_embeddings().register_forward_hook(lambda m,x,y:logits.append(y))
@@ -148,6 +244,7 @@ class JointTrainingTests(unittest.TestCase):
                     ids = list(action)
                     if body:
                         ids += bb.tokenizer.encode(' ' + body[0], add_special_tokens=False)
+                    if body or wait_eos:
                         ids.append(bb.tokenizer.eos_token_id)
                     ce = torch.nn.functional.cross_entropy(logits[0][offset:offset+len(ids)].float(),
                                                            torch.tensor(ids), reduction='none').detach().double()

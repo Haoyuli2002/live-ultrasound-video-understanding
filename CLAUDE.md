@@ -13,6 +13,8 @@ There are two active lines:
 
 Progress documents go in `progress/`, which is indexed by `progress/README.md`.
 
+Model lines: v1 = uniform history without retrieval, v2 = recurrent long memory (`event_retrieval/recurrent_memory.py`), v3 = one model for event segmentation, relevance scoring and answering with segment citation (per-event 32-token memory). v3 is a design only (`progress/V3_DESIGN_zh.md`); v3.1 (finalised 2026-12-12, not implemented) = fixed 24 s windows, each encoded once into 32 tokens, supervised scorer, window citation, no segmentation task; mark new runs with `model_line`. The older config field `architecture_version: 'v2'/'v3'` is an unrelated earlier naming.
+
 The following are historical and must not be treated as current:
 - the three-stage pipeline in `archive/legacy_pipeline/` (Stage1/2/3, `pretrain/`, the older `QA/` generators, the crawler, the old `scripts/` and `scripts/slurm/`);
 - older documents in `docs/archive/`.

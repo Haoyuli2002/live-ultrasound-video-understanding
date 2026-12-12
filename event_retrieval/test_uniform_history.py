@@ -42,6 +42,30 @@ class UniformHistoryTests(unittest.TestCase):
         visual, valid, sources = uniform_history(FakeIndex(), 0)
         self.assertEqual((visual.size(1), visual.size(2), sources), (0, 0, []))
 
+    def test_uniform64_and_28_frame_boundary(self):
+        cfg = BertConfig(vocab_size=16, hidden_size=24, num_hidden_layers=2, num_attention_heads=4,
+                         intermediate_size=32, encoder_width=12, add_cross_attention=True,
+                         cross_attention_freq=2, hidden_dropout_prob=0, attention_probs_dropout_prob=0)
+        model = EventQFormers(cfg, vision_width=32, llm_width=32, raw_recent_frames=4, recent_window=28)
+        index = FakeIndex()
+        index.eof = 200
+        index.detector = type('Detector', (), {'next_second': 201})()
+        from .train import prepare_decision
+        for now, expected_history in [(0, 0), (27, 0), (28, 1), (200, 64)]:
+            row = dict(current_time=now, query_time=0, question='Describe?', target='<WAIT>')
+            recent, visual, valid, _, _ = prepare_decision(index, row, model, None, history_frames=64)
+            self.assertEqual(len(recent), min(now + 1, 28))
+            self.assertEqual(valid.sum().item(), expected_history)
+            if expected_history:
+                selected = visual[valid][:, 0, 0]
+                self.assertEqual(selected[0].item(), 0)
+                self.assertEqual(selected[-1].item(), now - 28)
+            prefix, mask = model(recent.unsqueeze(0), visual.unsqueeze(0), event_mask=valid.unsqueeze(0))
+            self.assertEqual(mask[0, :128].any().item(), bool(expected_history))
+            self.assertEqual(mask[0, 128:160].any().item(), len(recent) > 4)
+            count = min(4, len(recent)) * index.shape[0]
+            torch.testing.assert_close(prefix[0, -count:], recent[-4:].flatten(0, 1))
+
     def test_26_plus_4_layout(self):
         cfg = BertConfig(vocab_size=16, hidden_size=24, num_hidden_layers=2, num_attention_heads=4,
                          intermediate_size=32, encoder_width=12, add_cross_attention=True,
