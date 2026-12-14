@@ -14,7 +14,36 @@
 
 每道题除了 7 种题型之一，还要标一个临床意图 `clinical_intent`（规则 §2.8：切面到位、异常提醒、动态检查、跨切面整合、跟踪、流程、纯外观）。标签不改变判分，用来引导出题和分项报告；出题子代理写在批次目录的 `clinical_intent.json`，合并时 `merge_registry.py` 自动并入 `$B/clinical_intent.json`。
 
-## 流程（2026-12-10 起）
+## 流程（2026-12-14 起，新视频用这一版）
+
+出题和两轮复核都按 2 fps 看帧：整秒是模型在该决策秒看到的帧，半秒帧取相邻两个决策帧正中间的那一帧，只用来判断两秒之间发生了什么。题目里的所有时间仍是整数决策秒。
+
+1. **出题**：每个视频一个新子代理（Claude Opus 5.5，高推理强度；用户 2026-12-14 指定），按 `author_brief.md` 出开放题（选择题只在派发消息要求时写）。Reactive 题判对窗固定为提问后 3 秒。
+2. **自动检查**：出题脚本自带的检查，加上 `python $B/tools/pipeline/check_window.py <批次目录>`（Reactive 窗口、operation 题的实际动作不得落在判对窗内）。`errors` 不为空不送审。
+3. **GPT-6.2 第一轮**：不调用 API。主会话用 `--export` 导出复核包，用户交给 Codex（GPT-6.2 Sol）在磁盘上看帧、写结果，主会话再用 `--import-results` 导入。所有开放题各审一次，结论只有通过 / 不通过。不通过必须指出哪一项、哪几秒、看到了什么；因为没收到帧而无法判断的记为 `not_checkable`，不算不通过。
+4. **Claude 裁定**：`make_worklist.py <tag>` 列出不通过的题，送回给出这个视频题目的那个子代理（同一会话内用 SendMessage 继续它；会话已结束就派新子代理），按 `fix_brief.md` 逐条处理：接受并修改，或反驳（写明哪几秒、画面上是什么）。
+5. **GPT-6.2 第二轮**：同样导出给 Codex，加 `--round2 <批次目录>/gpt_r2_request.json`。凡是有反驳的题、以及改完仍拿不准的题都要送；第一轮意见和 Claude 的处理原文一起发给 GPT，逐条回应（resolved / withdrawn / still_stands）。
+6. **定稿**：第二轮仍不通过的题删掉或标 `review_flag`，Claude 不能单方面放行。不调用第三次。
+7. **合并**（需用户同意）：见下。
+
+第二轮看到了出题方的理由，所以它是对争议的仲裁，不是独立复核；它的通过率不作为独立的质量数字。
+
+```bash
+# 第一轮：导出给 Codex（不调用 API），Codex 写完 results/ 后导入
+PKG=$B/quality_check/codex_<tag>_r1
+python scripts/qa_quality_check.py --root $STAGE --pass-fail --fps 2 --drop-note --export $PKG
+#   用户在 Codex（GPT-6.2 Sol）里：按 $PKG/PROMPT.md 复核，结果写到 $PKG/results/
+python scripts/qa_quality_check.py --root $STAGE --pass-fail --drop-note --import-results $PKG --output $B/quality_check/gpt-6.2-sol_<tag>
+# 第二轮：只导出 gpt_r2_request.json 里的题，附第一轮意见和 Claude 的回应
+python scripts/qa_quality_check.py --root $STAGE --pass-fail --fps 2 --drop-note --round2 $B/batches/qa_sbs_<tag>_claude_v1/gpt_r2_request.json --export $B/quality_check/codex_<tag>_r2
+python scripts/qa_quality_check.py --root $STAGE --pass-fail --drop-note --import-results $B/quality_check/codex_<tag>_r2 --output $B/quality_check/gpt-6.2-sol_<tag>_r2
+```
+
+第一轮不发送题目的 `note`（`--drop-note`），保证复核独立；审核方需要证据窗以外的参照秒时，出题方写在 `$STAGE/context_windows.json`（`{qa_id: [[a, b]]}`）。直接调 API 的做法仍保留（去掉 `--export`，加 `--output`），需要用户明确同意，并受每题 2 次调用上限约束。
+
+半秒帧：`python $B/tools/pipeline/extract_half_frames.py $B <VID>` 写到 `$B/frames_half/<VID>/`；`srcsheet.py` 的秒数可以写 `12.5` 或 `40-46@2`。
+
+## 旧流程（2026-12-10 至 12-14，现有 45 个视频的 GPT 复核按这一版做）
 
 1. **出题**：每个视频一个新子代理，按 `author_brief.md` 在 1 fps 决策秒、原分辨率帧上出开放题，并自己写选择题。不调用 API。
 2. **GPT-6.2 第一轮**：主会话运行 `scripts/qa_quality_check.py`，所有开放题按 1 fps 各审一次。

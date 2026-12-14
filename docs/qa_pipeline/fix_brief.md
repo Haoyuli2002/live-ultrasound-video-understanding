@@ -16,10 +16,21 @@ real doubt remains (e.g. an onset you cannot settle, a structure you cannot name
 point you reject but are not sure of); everything else is final now. Fix real problems fully, and where GPT
 is wrong, say exactly why.
 
+## Pass/fail protocol (from 2026-12-14; overrides the older wording in this brief)
+- Round 1 is run with `--pass-fail --fps 2`: each item is **pass** or **fail**. Your worklist holds the fails. Each has `fail_reasons` (check, seconds, what GPT saw there), `need_seconds` (footage GPT says it was not given) and `remarks` (not failing; act on them only if they are right and cheap).
+- For every fail reason decide on native-resolution frames at 2 fps: **accepted** (you changed the item, or dropped it) or **rebutted** (the frames do not show the defect).
+- You cannot pass a rebutted item yourself: every item with at least one rebutted reason goes to round 2, and so does an accepted fix you are not sure of. A fix you are sure of is final.
+- `gpt_r2_request.json` is a JSON object, one entry per item that goes to round 2:
+  `{"<VID>/Q05": {"points": [{"point": "<the fail reason in one sentence, with its seconds>", "decision": "accepted" | "rebutted", "response": "<what you changed, or why the point is wrong: which seconds, what is seen there>", "seconds": [41, 41.5, 42]}], "extra_seconds": [30, 31]}}`
+  - one `points` entry per fail reason, in the worklist's order; `seconds` are the frames GPT should look at for that point (whole or half seconds);
+  - `extra_seconds`: further decision seconds to send, such as the item's `need_seconds`;
+  - write the response as you would to a colleague who will look at those frames: facts on the frames, no appeal to the rules alone. GPT receives it word for word.
+- Round 2 answers every point with resolved, withdrawn or still_stands. An item that fails round 2 is dropped or kept with a review flag by the main session; there is no third call.
+
 ## Read first
 - `/dss/dsshome1/04/ge75vid2/haoyu/live-ultrasound-video-understanding/docs/BENCHMARK_RULES_en.md`: sections 1-5 (incl. 4.1 "not answerable without the video") and 10.2.
 - `$R/docs/qa_pipeline/author_brief.md`: paths, the source-frame tool `$B/tools/pipeline/srcsheet.py`, frame/manifest conventions. Its authoring and MCQ parts do NOT apply.
-- The rubric GPT used: the `RUBRIC` string in `/dss/dsshome1/04/ge75vid2/haoyu/live-ultrasound-video-understanding/scripts/qa_quality_check.py` (do not edit the script).
+- The rubric GPT used: the `RUBRIC_PF` string (older batches: `RUBRIC`) in `/dss/dsshome1/04/ge75vid2/haoyu/live-ultrasound-video-understanding/scripts/qa_quality_check.py` (do not edit the script).
 - Your worklist: `$B/quality_check/worklists/<TAG>.json`. Per item: overall, flags, GPT's summary, per-check notes, per-key-fact verdicts, suggested_fix, suggested_wording, and the seconds GPT was shown. Full records: `$B/quality_check/gpt-6.2-sol_<TAG>/<VID>__QNN.json`.
 - Narration `$B/asr/<VID>.json` may help locate events; claims must still be visible on frames.
 

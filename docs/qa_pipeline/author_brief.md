@@ -27,6 +27,18 @@ Use `_lp1rKuqzsk` as the model (for the MCQ letter seeding, see `$B/tools/mcq_ne
 - `$B/batches/qa_sbs_lp1_claude_v1/header.md`: the batch header, in Chinese.
 - `$B/batches/qa_sbs_4lb_claude_v1/header.md`: shows the kinds of problems a reviewer found in an earlier round (see its review table). Avoid repeating them.
 
+## 2 fps and fixed windows (from 2026-12-14; overrides older wording below)
+- **Look at 2 fps.** The model under test still sees 1 fps, and every time in an item is a whole decision second. You look at whole and half seconds:
+  - overview: the 480 px frames `$B/frames/<VID>/{t:05d}.jpg` (decision second t) and `$B/frames_half/<VID>/{t:05d}_5.jpg` (t + 0.5);
+  - claims, onsets and WAIT reasons: native resolution with `srcsheet.py`, where `12.5` is a half second and `40-46@2` is a range in 0.5 s steps (half-second tiles have a grey label).
+  - A half-second frame is the source frame midway between the decision frames of t and t + 1. Use it to settle what happens between two seconds (onset, a brief event, when a movement starts). **Something visible only on a half-second frame is not visible to the model: never build an item on it.** An onset is the first whole second at which the target holds.
+- **Reactive items** (observation, operation, recall, comparison, immediate multi_event): `answer_window` is always `[query_time, query_time + 3]` (cut only by the last decision second); pass `aw=[qt, qt + 3]`. Nothing in those seconds may give the answer: if a subtitle, a label or the operator's action shows it there, ask earlier or drop the item.
+  - Operation items: the operator's action (`label_windows`) must start after the end of the answer window, so ask at least 4 s before the movement becomes visible (check the start at 2 fps).
+- **Proactive items**: proactive and waiting multi_event answer within 10 s from `t_ready`, notification within 3 s from `t_appear`.
+- **Context for the reviewer.** The reviewer does not get your notes. If an answer can only be checked with seconds outside the evidence windows ("since the probe was lifted", "when it first appeared", "never so far"), list them in `context_windows.json` in the batch dir: `{"<VID>/Q07": [[71, 77]]}`. The review also gets a sparse overview of the video before the query.
+- Run `python $B/tools/pipeline/check_window.py <batch dir>` until `errors` is `[]`, and confirm each listed item in your final reply.
+- **MCQ companions are written only if the dispatch message asks for them.**
+
 ## Hard requirements
 0. **Keep token use low.** Crop frames to the ultrasound region and downscale (about 640-800 px wide per frame); put several seconds in one sheet; look only at the seconds that decide an item; do not re-read sheets you have already seen. No API calls.
 1. **Source resolution.** Check every claim, onset and WAIT reason on the native-resolution source frames, using `srcsheet.py` and the manifest `frame_index`.
@@ -59,7 +71,7 @@ Use `_lp1rKuqzsk` as the model (for the MCQ letter seeding, see `$B/tools/mcq_ne
 7. **Lessons from reviews.** Do not:
    - overclaim shapes ("straight", "two arches") beyond what the frames show;
    - write a recall that can be answered from the current frame at query time;
-   - write an operation item whose action cannot be verified from what the doctor actually did next (operator camera or ultrasound). Put the doctor's action in `label_windows` and cut the answer window before the visible response;
+   - write an operation item whose action cannot be verified from what the doctor actually did next (operator camera or ultrasound). Put the doctor's action in `label_windows`; the answer window is fixed, so ask early enough that the response starts after it (see "2 fps and fixed windows");
    - give duration hints in questions ("a few seconds ago");
    - anchor a comparison to "first …" when the evidence is not the first occurrence;
    - write WAIT reasons that don't match the frame at that second.
@@ -72,7 +84,7 @@ Use `_lp1rKuqzsk` as the model (for the MCQ letter seeding, see `$B/tools/mcq_ne
    - **Knowledge-answerable items (rules §4.1, user decision 2026-12-10): allowed, but marked.** Prefer asking what only the frames decide (position, side, extent, size on screen, which end, timing). These three kinds are also allowed, as long as the answer matches the frames and what the doctor actually did:
      - `textbook`: the answer is the typical appearance;
      - `exam_order`: an order or comparison that follows the usual exam sequence (kidney before bladder, long axis before short axis, "before the probe was turned");
-     - `goal_in_stem`: an operation item whose stem states the goal because the next move is not unique without it ("To see this organ lengthwise, how would you move the probe?"). The action must be visible in `label_windows`.
+     - `goal_in_stem`: an operation item whose stem states the goal ("To see this organ lengthwise, how would you move the probe?"). Rule (2026-12-14): if the image at query time leaves only one reasonable next move, do not state a goal; if several moves would be reasonable without one, the stem must state it. The action must be visible in `label_windows`.
      List every such item with its label in your final reply. The main agent records the labels centrally; do not add a field in the scripts.
      Still not allowed: order or names that a title card, chapter card or other on-screen text shows; a stem that gives the answer away beyond a stated goal.
    - Evidence windows only have to support the answer; they may be wider than the minimum.

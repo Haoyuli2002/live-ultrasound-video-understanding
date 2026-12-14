@@ -3181,3 +3181,4 @@ salloc: Granted job allocation 6017407 6017407 a40s-FSo8E6ru RUNNING 0:00 mcml-d
 - 2026-12-14T21:06:12+01:00 · v3.1-r04 H100 内部批次对照 · 6021090 已获卡，实查 mcml-hgx-h100-015 21:00。
 - 2026-12-14T21:06+01:00 · 删除 `docs/archive/` 下 7 份过期文档（用户确认）：SSH_VERIFICATION_CHECKLIST_zh、STAGE2_HANDOFF_20261113、STAGE3_HANDOFF_20261113、WORKSPACE_20261122、PRETRAIN_PIPELINE_COMMANDS、GPU_TRAINING、VIDEO_QA_TO_WAIT_ANSWER_zh。删除前与 HEAD `5bd6a10` 一致，可从该提交恢复。同步修改 `docs/archive/README.md`、`docs/WORKSPACE.md`、`archive/legacy_pipeline/stage3/README.md` 及其 `releases/README.md` 里的链接。没有 commit。
 - 2026-12-14T21:08+01:00 · 文档提交（用户要求分批 commit 并 push） 1/5：benchmark 规则（中英）、评测协议和在线基线说明改为四大类、新主指标、3 秒 / 10 秒窗口。同时带上此前各会话未提交的日志。只有文档，没有跑测试。
+- 2026-12-14T21:08+01:00 · 文档提交（用户要求分批 commit 并 push） 2/5：出题流程文档（2 fps、通过 / 不通过、Codex 复核）。文中的 `--pass-fail`、`--export`、`--import-results`、`--round2`、`--drop-note` 依赖 `scripts/qa_quality_check.py` 和 `docs/qa_pipeline/export_gpt_prompt.py` 的改动，这两个代码文件尚未提交。
