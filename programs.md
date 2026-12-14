@@ -3185,3 +3185,4 @@ salloc: Granted job allocation 6017407 6017407 a40s-FSo8E6ru RUNNING 0:00 mcml-d
 - 2026-12-14T21:08+01:00 · 文档提交（用户要求分批 commit 并 push） 3/5：progress/ 的交接文档、TODO、索引、QA 进展和 v3 设计状态。
 - 2026-12-14T21:08+01:00 · 文档提交（用户要求分批 commit 并 push） 4/5：删除 docs/archive/ 下 7 份过期文档，并修改链接和索引。
 - 2026-12-14T21:08+01:00 · 文档提交（用户要求分批 commit 并 push） 5/5：入口文档 README（中英）、CLAUDE.md、AGENTS.md（含此前未提交的 H100 使用规则）。
+- 2026-12-14T21:19+01:00 · 提交复核脚本（用户要求）：`scripts/qa_quality_check.py`（`--pass-fail`、`--round2`、`--export`、`--import-results`、`--drop-note`）和 `docs/qa_pipeline/export_gpt_prompt.py`。提交前测试发现并修了两处：① `ITEM_FIELDS` 加入 `context_windows` 后，不带新参数时签名也变了，旧结果会被重新送审；现在没有该字段时签名与旧版一致。② 第二轮里作者引用的、远离证据窗的半秒帧没有发送；现在会发送（受 140 帧上限约束）。验证：新旧版 1,202 题空跑逐行一致；4 题导出 / 导入、错误结果拒收、第二轮、每题 2 次上限、旧结果复用用假客户端测试通过；提示词快照可复现；仓库 45 项单元测试通过（在修这两处之前跑的，不涉及该脚本）。没有调用 API，真实台账未变。测试脚本在会话临时目录，没有入库。

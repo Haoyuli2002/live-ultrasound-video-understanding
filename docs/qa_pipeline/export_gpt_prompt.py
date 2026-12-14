@@ -16,5 +16,12 @@ out = ["# GPT-6.2 frame review prompt (snapshot)", "",
        "then (round 2 only) the 2 fps note, then for each second `Second <t>` followed by the source frame (`detail: high`).", "",
        "### 2 fps note (round 2)", "", "```", qc.FPS2_NOTE, "```", "",
        "## System prompt (open review, no MCQ writing)", "", "```", qc.RUBRIC_NO_MCQ, "```", "",
-       "## Output schema", "", "```json", json.dumps(qc.SCHEMA_NO_MCQ, indent=1, ensure_ascii=False), "```", ""]
+       "## Output schema", "", "```json", json.dumps(qc.SCHEMA_NO_MCQ, indent=1, ensure_ascii=False), "```", "",
+       "# Pass/fail protocol (from 2026-12-14, `--pass-fail --fps 2`)", "",
+       f"Frames: `plan_pf` (the range above, the evidence windows with 2 s on either side, `context_windows`, round-2 seconds) plus half seconds, at most {qc.MAX_FRAMES_2FPS}; "
+       f"for recall, comparison and multi_event items up to {qc.OVERVIEW_MAX} small overview frames (`detail: low`) before query_time. "
+       "Round 2 (`--round2`) adds `Round 1 points: [...]` and `Author response: [...]` before the frames.", "",
+       "## System prompt", "", "```", qc.RUBRIC_PF, "```", "",
+       "## Added to the system prompt in round 2", "", "```", qc.ROUND2.strip(), "```", "",
+       "## Output schema", "", "```json", json.dumps(qc.SCHEMA_PF, indent=1, ensure_ascii=False), "```", ""]
 open("docs/qa_pipeline/gpt_review_prompt.md", "w").write("\n".join(out))
