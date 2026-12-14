@@ -2,20 +2,22 @@
 
 本目录存放两条现行主线（流式超声 benchmark、Event Retrieval 模型）的进展、结果和设计记录。更早阶段（Stage1/2/3、StreamReady）的记录在 `docs/archive/`。
 
-更新于 2026-12-11。
+更新于 2026-12-14。
 
 ## 文档
 
 | 文件 | 内容 | 是否反映现状 |
 |---|---|---|
-| [V3_DESIGN_zh.md](V3_DESIGN_zh.md) | Event Retrieval v3 的设计（每个事件独立的 32 个 token、有监督的打分器、片段引用）、支撑数据和未定事项（2026-12-11）；先做的 v3.1（固定 24 秒窗口、打分损失）2026-12-12 定稿 | 是；仅设计，未实现 |
-| [benchmark_qa_progress_20261204.md](benchmark_qa_progress_20261204.md) | benchmark QA 的构建过程、全部 106 个候选视频的状态和逐视频题量（写于 2026-12-04，更新到 2026-12-12：89 视频 / 1,202 开放题 / 770 选择题） | 当前 |
+| [benchmark_handover_20261214_zh.md](benchmark_handover_20261214_zh.md) | 超声 benchmark 交接文档：2026-12-14 统一的口径（四大类、主指标、判对窗、裁判）、数据和网页的改动、新口径下的分数、未决事项 | 当前 |
+| [TODO_zh.md](TODO_zh.md) | 待办清单：等用户决定的事项、benchmark 质量、评测、新视频（2026-12-14） | 当前 |
+| [V3_DESIGN_zh.md](V3_DESIGN_zh.md) | Event Retrieval v3 的设计（每个事件独立的 32 个 token、有监督的打分器、片段引用）、支撑数据和未定事项（2026-12-11）；v3.1（固定 24 秒窗口、打分损失）2026-12-12 定稿 | v3.1 已实现并在通用视频线上训练，后续设计以 [r04 定稿](../general_video/docs/v31_r04_final_zh.md) 为准；v3 仍仅有设计 |
+| [benchmark_qa_progress_20261204.md](benchmark_qa_progress_20261204.md) | benchmark QA 的构建过程、全部 106 个候选视频的状态和逐视频题量（写于 2026-12-04，更新到 2026-12-12：89 视频 / 1,202 开放题 / 770 选择题） | 题量和逐视频记录是当前的；口径和流程以交接文档为准 |
 | [holdout_evaluation_progress_20261129.md](holdout_evaluation_progress_20261129.md) | 已训练模型与 offline / online 基线在 holdout 上的对比、评测协议、语义评分（2026-11-29） | 历史结果 |
 | [EVENT_RETRIEVAL_QA_V3_OVERFIT_zh.md](EVENT_RETRIEVAL_QA_V3_OVERFIT_zh.md) | 旧结构的说明、QA v3 与十视频 overfit 结果（2026-11-27）。标题里的“V3”指 QA 数据版本，不是模型线 v3 | 历史结果 |
 
 ## 当前规模（会变化）
 
-候选视频已全部处理，数字以数据文件为准。2026-12-12 的快照：
+候选视频已全部处理，数字以数据文件为准。2026-12-14 的快照：
 
 - 89 个视频（106 个候选，跳过 17 个），1,202 道开放题，其中 770 道另有配套选择题，约 7.0 小时；全部为 `review: unverified`（尚无人工复核），42 道带 `review_flag`。
 - 题型：observation 262、notification 204、recall 174、comparison 158、proactive 139、multi_event 133、operation 132。

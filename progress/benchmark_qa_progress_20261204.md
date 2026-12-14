@@ -2,6 +2,8 @@
 
 MICCAI 投稿 *Benchmarking Streaming Video Understanding for Ultrasound* 的测试集 QA 构建进度。数字由 `qa.jsonl`、`videos.jsonl`、`video_order.jsonl` 和网页数据（选择题）重新统计。
 
+> 2026-12-14：大类划分（改为 4 类）、主指标、判对窗和出题复核流程已更新，以[交接文档](benchmark_handover_20261214_zh.md)和[规则](../docs/BENCHMARK_RULES_zh.md)为准。下文的“3 个大类”和“流程”一节是这批题制作时的做法。
+
 ## 概况
 
 | 项目 | 数量 |
@@ -20,7 +22,7 @@ MICCAI 投稿 *Benchmarking Streaming Video Understanding for Ultrasound* 的测
 | 器官检查轨 | 23 个任务，暂停新增（用户 2026-12-10、12-12） |
 
 - 浏览：本地站点 `cluster_data/benchmark_site`（全部视频，SSH 隧道）；artifact 只放部分视频：https://claude.ai/artifact/MizM5pu1sEGmnRJVnj9qiA
-- 2026-12-12 起超声 benchmark 与 OneStreamer（通用领域）独立：3 个大类为“等待后作答 / 主动提醒 / 立即作答”，不再对应 OneStreamer 大类。
+- 2026-12-12 起超声 benchmark 与 OneStreamer（通用领域）独立：3 个大类为“主动问答 / 主动交互 / 感知与记忆问答”，不再对应 OneStreamer 大类。
 
 ## 题型
 
