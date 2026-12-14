@@ -10,6 +10,10 @@ The user requires `programs.md` at the repository root to be updated whenever a 
 - Preserve previous entries and distinguish planned actions, submitted jobs, observed results, and unresolved issues. Never invent results or treat an older configuration's overfit result as validation of a new configuration.
 - This logging requirement does not authorize submitting training or committing code on its own. Follow the user's requested scope.
 
+## GPU allocation for training and evaluation
+
+Use H100 GPUs for future training and evaluation jobs, including standalone evaluations. For a training run, budget the H100 allocation for training, checkpoint writes, and the requested post-training evaluation and scoring. Run these phases sequentially in the same Slurm allocation. As soon as the final checkpoint is saved, start evaluating that checkpoint on the allocated H100. Verify the complete evaluation outputs and scores before returning the GPU. Save progress on scratch so an interrupted run can resume.
+
 ## Checkpoint storage
 
 - User requires all future training checkpoints, optimizer states, adapters and temporary checkpoint writes to live on scratch, not home. This applies to every stage, smoke/overfit runs, continuations and resubmissions.

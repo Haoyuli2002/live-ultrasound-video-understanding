@@ -2,18 +2,18 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Current work (2026-12-10)
+## Current work (2026-12-14)
 
 There are two active lines:
 
 1. **Streaming ultrasound** (`main`).
-   - **MICCAI streaming ultrasound benchmark.** Rules: `docs/BENCHMARK_RULES_en.md` and `_zh.md`; keep the two in sync. Data: `cluster_data/benchmark_sbs/`. Progress: `progress/benchmark_qa_progress_*.md`.
+   - **MICCAI streaming ultrasound benchmark.** Rules: `docs/BENCHMARK_RULES_en.md` and `_zh.md`; keep the two in sync. Data: `cluster_data/benchmark_sbs/`. Current state, scores and open decisions: `progress/benchmark_handover_20261214_zh.md`; open tasks: `progress/TODO_zh.md`; per-video construction record: `progress/benchmark_qa_progress_20261204.md`.
    - **Event Retrieval model** (Long / Short Q-Former + Qwen3.5). Code is in `event_retrieval/`; baselines in `offline_baseline/` and `online_baseline/`.
-2. **General video** (branch `general-video`). `general_video/` trains and evaluates the same model on general streaming-video data; it reuses `event_retrieval/` from `main`.
+2. **General video**. `general_video/` trains and evaluates the same model on general streaming-video data; it reuses `event_retrieval/`. The current code is in this working tree on `main`, not committed yet (2026-12-14); branch `general-video` holds an older version. Start from `general_video/README.md`.
 
 Progress documents go in `progress/`, which is indexed by `progress/README.md`.
 
-Model lines: v1 = uniform history without retrieval, v2 = recurrent long memory (`event_retrieval/recurrent_memory.py`), v3 = one model for event segmentation, relevance scoring and answering with segment citation (per-event 32-token memory). v3 is a design only (`progress/V3_DESIGN_zh.md`); v3.1 (finalised 2026-12-12, not implemented) = fixed 24 s windows, each encoded once into 32 tokens, supervised scorer, window citation, no segmentation task; mark new runs with `model_line`. The older config field `architecture_version: 'v2'/'v3'` is an unrelated earlier naming.
+Model lines: v1 = uniform history without retrieval, v2 = recurrent long memory (`event_retrieval/recurrent_memory.py`), v3 = one model for event segmentation, relevance scoring and answering with segment citation (per-event 32-token memory). v3 is a design only (`progress/V3_DESIGN_zh.md`); v3.1 = fixed 24 s windows, each encoded once into 32 tokens, supervised scorer, no segmentation task. v3.1 is implemented (`event_retrieval/v31*.py`) and trained on the general-video line (data/training iterations r02, r03; r04 in training, `general_video/docs/v31_r04_final_zh.md`); it has not been run on the ultrasound benchmark. Mark new runs with `model_line`. The older config field `architecture_version: 'v2'/'v3'` is an unrelated earlier naming.
 
 The following are historical and must not be treated as current:
 - the three-stage pipeline in `archive/legacy_pipeline/` (Stage1/2/3, `pretrain/`, the older `QA/` generators, the crawler, the old `scripts/` and `scripts/slurm/`);
