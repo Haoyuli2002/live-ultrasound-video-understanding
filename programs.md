@@ -3183,3 +3183,4 @@ salloc: Granted job allocation 6017407 6017407 a40s-FSo8E6ru RUNNING 0:00 mcml-d
 - 2026-12-14T21:08+01:00 · 文档提交（用户要求分批 commit 并 push） 1/5：benchmark 规则（中英）、评测协议和在线基线说明改为四大类、新主指标、3 秒 / 10 秒窗口。同时带上此前各会话未提交的日志。只有文档，没有跑测试。
 - 2026-12-14T21:08+01:00 · 文档提交（用户要求分批 commit 并 push） 2/5：出题流程文档（2 fps、通过 / 不通过、Codex 复核）。文中的 `--pass-fail`、`--export`、`--import-results`、`--round2`、`--drop-note` 依赖 `scripts/qa_quality_check.py` 和 `docs/qa_pipeline/export_gpt_prompt.py` 的改动，这两个代码文件尚未提交。
 - 2026-12-14T21:08+01:00 · 文档提交（用户要求分批 commit 并 push） 3/5：progress/ 的交接文档、TODO、索引、QA 进展和 v3 设计状态。
+- 2026-12-14T21:08+01:00 · 文档提交（用户要求分批 commit 并 push） 4/5：删除 docs/archive/ 下 7 份过期文档，并修改链接和索引。

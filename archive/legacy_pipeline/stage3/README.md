@@ -67,7 +67,7 @@ decision_model = DecisionModel(
 
 ## 单卡训练入口
 
-H100 / A100 80GB 的统一提交方式见 [GPU_TRAINING.md](../docs/archive/GPU_TRAINING.md)。
+H100 / A100 80GB 的统一提交方式原见 `GPU_TRAINING.md`（2026-12-14 已删除，可用 `git show 5bd6a10:docs/archive/GPU_TRAINING.md` 查看）。
 `python -m stage3.train` 读取现有 QA JSONL，冻结 memory 模型并优化决策模型的 BCE + NTP。
 
 ## 当前真实进展

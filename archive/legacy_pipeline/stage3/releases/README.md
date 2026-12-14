@@ -1,6 +1,6 @@
 # Stage3 数据发布
 
-最新进展、ASR 归档勘误与新电脑接手步骤见 [Stage3 交接文档](../../docs/archive/STAGE3_HANDOFF_20261113.md)。
+最新进展、ASR 归档勘误与新电脑接手步骤原见 Stage3 交接文档（2026-12-14 已删除，可用 `git show 5bd6a10:docs/archive/STAGE3_HANDOFF_20261113.md` 查看）。
 
 2026-11-13 将既有本地标签及来源记录导出到 Git；没有重新生成标签或重新逐题视觉验收。
 
