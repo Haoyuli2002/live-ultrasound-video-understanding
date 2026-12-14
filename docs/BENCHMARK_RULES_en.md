@@ -18,26 +18,29 @@ Pilot videos: `cluster_data/benchmark_sbs/` (FgH5RWkhD0g, JcCZBKSdIRk, J9wzPBJ5v
 
 ## 2. Question types
 
-Three categories, set by what the model must do at query time; each holds one or more of seven types. All times are in source-video seconds.
+Four categories (unified 2026-12-14; the earlier third category, Perception and Memory QA, is split in two); each holds one or more of seven types. All times are in source-video seconds.
 
-| Category | What the model does | Types | Items (2026-12-10) |
+| Category | What the model does | Types | Items (2026-12-14) |
 |---|---|---|---|
-| 1. Proactive QA | Cannot answer at query time; waits until the answer appears on screen, then answers on its own | `proactive`; `multi_event` in wait mode | 139 + 27 |
+| 1. Proactive QA | Cannot answer at query time; waits until the answer appears on screen, then answers on its own | `proactive`; `multi_event` in wait mode | 139 + 27 = 166 |
 | 2. Proactive Interaction | Alerts the user when the target first appears | `notification` | 204 |
-| 3. Perception and Memory QA | Answers immediately, from the current image or what was seen earlier | `observation`, `recall`, `comparison`, `operation`; `multi_event` in immediate mode | 262 + 174 + 158 + 132 + 106 |
+| 3. Current-view Perception | Answers at query time from the current image | `observation`, `operation` | 262 + 132 = 394 |
+| 4. Memory QA | Answers at query time from what was seen earlier | `recall`, `comparison`; `multi_event` in immediate mode | 174 + 158 + 106 = 438 |
 
-`multi_event` goes to category 1 or 3 by its mode (`decision_at_query` WAIT or ANSWER). The organ check track (section 8) is separate and not in these three categories.
+`multi_event` goes to category 1 or 4 by its mode (`decision_at_query` WAIT or ANSWER). The organ check track (section 8) is separate and not in these four categories.
+
+One pair of names is used for the response mode. **Reactive** items are answered at query time (`decision_at_query` is ANSWER): Current-view Perception and Memory QA, 832 items. **Proactive** items need waiting (`decision_at_query` is WAIT): Proactive QA and Proactive Interaction, 370 items.
 
 The seven types:
 
 | Category | Type | Asks about | At query time | Key times |
 |---|---|---|---|---|
 | 1 | `proactive` | Something that can only be seen or seen clearly later | WAIT, then ANSWER | First appearance, answerable time |
-| 1 / 3 | `multi_event` | Several ultrasound events: order, count, list | ANSWER immediately, or WAIT then ANSWER | Scope; answerable time in wait mode |
+| 1 / 4 | `multi_event` | Several ultrasound events: order, count, list | ANSWER immediately, or WAIT then ANSWER | Scope; answerable time in wait mode |
 | 2 | `notification` | Tell the user when a structure/phenomenon appears | WAIT, notify on appearance | First appearance |
 | 3 | `observation` | Ultrasound content on screen now | ANSWER immediately | Evidence is on screen |
-| 3 | `recall` | A past ultrasound finding no longer on screen | ANSWER immediately | Look-back gap |
-| 3 | `comparison` | How an organ/structure has changed compared with earlier | ANSWER immediately | Look-back gap |
+| 4 | `recall` | A past ultrasound finding no longer on screen | ANSWER immediately | Look-back gap |
+| 4 | `comparison` | How an organ/structure has changed compared with earlier | ANSWER immediately | Look-back gap |
 | 3 | `operation` | How to move the probe next, how to correct, when to stop, how to set the device | ANSWER immediately | Current image and the doctor's actual next action |
 
 ### 2.1 observation
@@ -137,20 +140,29 @@ Each item carries its scoring windows from the moment it is written.
 |---|---|---|
 | notification | Notified within `[t_appear, t_appear + 3 s]` | Before `t_appear`: false alarm; after `t_appear + 3 s`: miss |
 | proactive, multi_event (wait) | Correct content within `[t_ready, t_ready + 10 s]` | Before `t_ready`: premature, scored wrong; after the window: timeout |
-| all other types | Correct content within `[query_time, query_time + 3 s]` | Keeps WAITing, or wrong content |
+| all other types (Reactive) | Correct content within `[query_time, query_time + 3 s]` | Keeps WAITing, or wrong content |
 
-- 3 s and 10 s are defaults. An individual item may adjust its `answer_window`, with the reason in `note`.
-- **Replay cutoff.** Replay of an item stops 30 s after the end of its `answer_window` (or at the end of the video if that comes first); this second is `replay_cutoff` in `qa_clips.jsonl`. No answer by then counts as unanswered, scored wrong. An answer after the window but before the cutoff counts as late, also scored wrong; the two are reported separately.
+- **Reactive windows are fixed (2026-12-14).** Every Reactive item is scored in `[query_time, query_time + 3 s]`; an item may no longer shorten it. Only the end of the video can cut the window (5 items). The 335 windows that had been shortened by hand are kept in `answer_window_authored.json`; `tools/qa_author.py` sets the 3 s window when it builds `qa.jsonl`. For Proactive QA (10 s) and Proactive Interaction (3 s) the lengths are defaults: an item may still adjust its `answer_window`, with the reason in `note`.
+- **Replay cutoff (10 s from 2026-12-14; was 30 s).** Replay of an item stops 10 s after the end of its `answer_window` (or at the end of the video if that comes first); this second is `replay_cutoff` in `qa_clips.jsonl`. No answer by then counts as unanswered, scored wrong. An answer after the window but before the cutoff counts as late, also scored wrong; the two are reported separately.
 - **Onset tolerance of 1 s.** When the first appearance (or first answerable moment) could be either of two adjacent decision seconds, be conservative and count both: set `t_appear` / `t_ready` to the earlier second and extend the end of `answer_window` by 1 s, with both seconds named in `note`. Larger uncertainty is not covered by this rule; mark it with `review_flag`.
 - Every item has `evidence_windows`: the time spans the answer relies on, so that the Claude judge can check them against the frames.
 - How to set `evidence_windows`:
   - they are plain time windows `[start, end]` in seconds, read off the frames second by second while writing the item, containing only the frames the answer actually relies on;
-  - **evidence must end before answering starts**: `end ≤ answer_window[0]` (`query_time` for immediate items, `t_ready` for proactive and multi_event (wait), `t_appear` for notification). In the streaming setting the model cannot see later frames when it answers;
+  - **evidence must end before answering starts**: `end ≤ answer_window[0]` (`query_time` for Reactive items, `t_ready` for proactive and multi_event (wait), `t_appear` for notification). In the streaming setting the model cannot see later frames when it answers;
   - they do not depend on any segment or event split, need not fall inside a segment, and carry no segment ids;
   - avoid on-screen annotation intervals where possible (see section 5);
   - operation items: `evidence_windows` contain only frames up to query time; the doctor's subsequent action is the source of the reference answer and goes into `label_windows`, which is for the judge only and is not evidence visible to the model;
   - comparison items have at least two windows: the earlier state and the current state; multi_event items have one window per event.
 - Content correctness is scored key fact by key fact against `answer_key_facts`.
+- **Main metric (2026-12-14): "on time and score 3", averaged over the four categories.**
+  - On time: the first answer falls inside `answer_window`. Score 3: correct on the 1–3 judge scale.
+  - Each of the four categories (section 2) gets its own rate; the denominator is every item of the category. Main metric = the mean of the four rates. The categories count equally and are not weighted by size.
+  - **Secondary metric:** "on time and score ≥ 2" (at least partly correct), averaged over the four categories in the same way.
+  - Also reported per category: the on-time rate and the share with score 3 (timing ignored; an item with no answer fails).
+  - The main table uses all 1,202 items. Baselines are asked once per second with the latest 64 s at 1 fps.
+  - Judge: GPT-6.2 Sol at high reasoning effort grades every answer from text alone; Claude grades a sample with the frames in view as a check on the judge.
+  - For notification items, award a content score of 3 when the answer clearly signals that the requested event has occurred. Accept an explicit event name or a brief alert whose referent is unambiguous from the question. Require only details requested in the question. If the trigger is needle-tip entry into a lumen, seeing the tip alone does not establish entry. Score timing separately using `answer_window`.
+  - Earlier definitions, no longer used: the mean of the Reactive and Proactive rates (2026-12-14, earlier the same day), and before that rates over all items.
 
 ## 4. Writing questions and answers
 
@@ -168,7 +180,7 @@ Each item carries its scoring windows from the moment it is written.
 The text-only blind test (§10.3) showed that many answers follow from the question wording, textbook appearance or the usual course of a scan. Every question must leave the answer to the frames:
 
 - **The question names the target with as little as needed.** It does not state part of the answer: not "where does the red segment lie relative to the two shadow columns" (answer: between them), not "when the needle reaches the wall, what does the wall do" (answer: it dimples).
-- **operation items: prefer no goal in the stem; state it when the next move is otherwise not unique (from 2026-12-10).** Ask what the operator should do next and let the image show why. If several moves would be reasonable without a goal, the stem may state the goal ("to make the structure fill more of the screen, which setting would you change?"); the answer must still be what the doctor actually did (`label_windows`). Such items test goal-to-action knowledge and are marked `knowledge_answerable: "goal_in_stem"`.
+- **operation items: state the goal in the stem only when the answer is not unique without it (2026-12-14; from 2026-12-10 the goal was optional in that case).** If the image at query time leaves only one reasonable next move, do not state a goal: ask what the operator should do next and let the image show why. If several moves would be reasonable without a goal, the stem must state the goal ("to make the structure fill more of the screen, which setting would you change?"). In both cases the answer must be what the doctor actually did (`label_windows`). Items with a stated goal test goal-to-action knowledge and are marked `knowledge_answerable: "goal_in_stem"`.
 - **Textbook appearance is allowed (from 2026-12-10).** An item whose answer is the typical appearance (kidney cortex darker than the sinus, A-lines, a bright band behind a fluid-filled bladder) counts as an ultrasound-knowledge item and supplements the set; the answer must still hold on the frames at that moment. Prefer, where the video allows, also asking what varies between scans: position, side, direction, extent, number, which of two structures. Avoid yes/no questions whose answer is the default (no fluid, no dilation, needle not yet visible).
 - **Yes/no questions are the exception.** Keep only those whose answer cannot be guessed, and balance yes and no within a video.
 - **comparison, recall and multi_event: directions fixed by the procedure are allowed but marked (from 2026-12-10).** The image usually gets clearer as scanning goes on, fluid spreads after an injection, greyscale comes before colour, long axis before short axis, the needle enters before the injection. Prefer an attribute the course of the scan does not decide (which side changed, where the fluid went, how the shape changed). An item whose answer follows the usual exam order is kept when it matches what happened in the video, and is marked `knowledge_answerable: "exam_order"`.
@@ -181,7 +193,7 @@ The text-only blind test (§10.3) showed that many answers follow from the quest
 - This also holds after the annotation is gone: if a label shown before `query_time` names the structure or states the answer, do not ask for it. Keeping evidence windows outside the overlay intervals is not enough.
 - Keep evidence out of annotation intervals where possible; where unavoidable, the answer must be derivable without the annotation.
 - No item may be answerable from the text of the presenter, title cards or section cards alone.
-- Burned-in narration subtitles are on-screen text the model sees. No subtitle shown at or before the end of `answer_window` may state the answer. When the narration states an action a second or two after the operator does it (typical for operation items), shorten `answer_window` so that it ends before that subtitle appears, and give the reason in `note`.
+- Burned-in narration subtitles are on-screen text the model sees. No subtitle shown at or before the end of `answer_window` may state the answer. Reactive windows are fixed at 3 s from 2026-12-14 (section 3), so a window can no longer be shortened to end before such a subtitle: ask earlier, so that the subtitle falls after the window, or drop the item. Items written before that date whose shortened window was widened to 3 s are listed in `answer_window_authored.json` and still have to be checked against this rule.
 
 ## 6. Data format
 
@@ -357,6 +369,11 @@ From the crawl_20261209 videos on (starting with wsxXpEBzG6s), every item except
   2. **Claude review:** every item not rated pass is settled by Claude on native-resolution source frames at 2 fps: accept, adjust, reject (with the seconds and what is seen) or drop.
   3. **Round 2:** items Claude is still unsure about after the fix are reviewed once more at 2 fps (`--fps 2`: half-second frames added around the query, answer window, evidence and labels).
   4. Claude then makes the final decision on the frames. There is no third call.
+- **New videos from 2026-12-14** use a two-level verdict, and authoring and both review rounds look at the frames at 2 fps (item times stay whole decision seconds; a half-second frame is the frame midway between two decision frames, which the model never sees):
+  1. **Round 1:** every open item is reviewed once and rated pass or fail (`--pass-fail --fps 2`). A fail must name the check, the seconds and what is seen there. Wording that could be better, wide evidence windows, a one-second difference in a time and knowledge-answerable items are not fails; a check that needs frames that were not sent is `not_checkable` and is not a fail either.
+  2. **Claude decision:** for every fail reason, accept it and change the item, or rebut it (with the seconds and what is seen).
+  3. **Round 2:** items with a rebutted reason, and fixes Claude is unsure of, are reviewed once more (`--round2`); the round-1 points and Claude's response to each are sent along word for word, and GPT answers them one by one.
+  4. An item that still fails round 2 is dropped or kept with a `review_flag`; Claude cannot pass it alone. The cap of two calls per item is unchanged.
 - An open item whose answer is given away by on-screen text, or by the stem beyond a stated goal, is rewritten to ask what only the frames decide, or dropped (rules 4.1, 5); fixing only the options does not help. Knowledge-answerable items (textbook, exam order, goal in the stem) are allowed and marked (rule 4.1), but their distractors must still not be ruled out by plain physics or common sense.
 
 ### 9.3 Scoring (reported separately from the open form)
@@ -385,7 +402,7 @@ One row per item, built from `qa.jsonl` by `tools/qa_clips.py .`. It records ran
 | Field | Meaning |
 |---|---|
 | `video` | Path of the source video |
-| `replay_cutoff` | End of `answer_window` + 30 s, capped at the last decision second of the video (section 3) |
+| `replay_cutoff` | End of `answer_window` + 10 s, capped at the last decision second of the video (section 3) |
 | `prefix_clip` | `[0, end]`: everything the model may see for this item, plus a review margin. End = the later of the ends of `answer_window` and `label_windows`, + 30 s |
 | `evidence_clips` | Short ranges for review: each evidence window with 5 s either side, plus from 5 s before the question to the end; touching ranges are merged |
 
