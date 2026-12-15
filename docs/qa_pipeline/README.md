@@ -31,13 +31,15 @@
 ```bash
 # 第一轮：导出给 Codex（不调用 API），Codex 写完 results/ 后导入
 PKG=$B/quality_check/codex_<tag>_r1
-python scripts/qa_quality_check.py --root $STAGE --pass-fail --fps 2 --drop-note --export $PKG
+python scripts/qa_quality_check.py --root $STAGE --pass-fail --lean --fps 2 --drop-note --export $PKG
 #   用户在 Codex（GPT-6.2 Sol）里：按 $PKG/PROMPT.md 复核，结果写到 $PKG/results/
-python scripts/qa_quality_check.py --root $STAGE --pass-fail --drop-note --import-results $PKG --output $B/quality_check/gpt-6.2-sol_<tag>
+python scripts/qa_quality_check.py --root $STAGE --pass-fail --lean --drop-note --import-results $PKG --output $B/quality_check/gpt-6.2-sol_<tag>
 # 第二轮：只导出 gpt_r2_request.json 里的题，附第一轮意见和 Claude 的回应
-python scripts/qa_quality_check.py --root $STAGE --pass-fail --fps 2 --drop-note --round2 $B/batches/qa_sbs_<tag>_claude_v1/gpt_r2_request.json --export $B/quality_check/codex_<tag>_r2
-python scripts/qa_quality_check.py --root $STAGE --pass-fail --drop-note --import-results $B/quality_check/codex_<tag>_r2 --output $B/quality_check/gpt-6.2-sol_<tag>_r2
+python scripts/qa_quality_check.py --root $STAGE --pass-fail --lean --fps 2 --drop-note --round2 $B/batches/qa_sbs_<tag>_claude_v1/gpt_r2_request.json --export $B/quality_check/codex_<tag>_r2
+python scripts/qa_quality_check.py --root $STAGE --pass-fail --lean --drop-note --import-results $B/quality_check/codex_<tag>_r2 --output $B/quality_check/gpt-6.2-sol_<tag>_r2
 ```
+
+Codex 复核包用精简模式 `--lean`（2026-12-15，用户：只审必要的部分）：只查五条不通过规则（F1 内容；F2 时间：提问时刻是否合理、该回答时是否已看到足够证据、等待理由是否与当时画面相符；F3 泄露；F4 歧义或多解；F5 写法），结果只有 `overall`、`fail_reasons`、`need_seconds`、`suggested_fix`、`round1_points` 五项；帧与完整模式相同，全程 2 fps（用户 2026-12-15）。提示词见 `gpt_review_prompt.md` 末节。
 
 第一轮不发送题目的 `note`（`--drop-note`），保证复核独立；审核方需要证据窗以外的参照秒时，出题方写在 `$STAGE/context_windows.json`（`{qa_id: [[a, b]]}`）。直接调 API 的做法仍保留（去掉 `--export`，加 `--output`），需要用户明确同意，并受每题 2 次调用上限约束。
 

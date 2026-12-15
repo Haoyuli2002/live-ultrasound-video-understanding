@@ -29,12 +29,12 @@ Use `_lp1rKuqzsk` as the model (for the MCQ letter seeding, see `$B/tools/mcq_ne
 
 ## 2 fps and fixed windows (from 2026-12-14; overrides older wording below)
 - **Look at 2 fps.** The model under test still sees 1 fps, and every time in an item is a whole decision second. You look at whole and half seconds:
-  - overview: the 480 px frames `$B/frames/<VID>/{t:05d}.jpg` (decision second t) and `$B/frames_half/<VID>/{t:05d}_5.jpg` (t + 0.5);
+  - **Everything at the source resolution (user 2026-12-15):** overview, claims, onsets and WAIT reasons are all read on native-resolution source frames with `srcsheet.py` (use the full frame box `0,0,W,H` for an overview). Do not use the 480 px frames in `$B/frames/` or `$B/frames_half/` for looking at the video; they are kept only for the manifest and the evaluated model;
   - claims, onsets and WAIT reasons: native resolution with `srcsheet.py`, where `12.5` is a half second and `40-46@2` is a range in 0.5 s steps (half-second tiles have a grey label).
   - A half-second frame is the source frame midway between the decision frames of t and t + 1. Use it to settle what happens between two seconds (onset, a brief event, when a movement starts). **Something visible only on a half-second frame is not visible to the model: never build an item on it.** An onset is the first whole second at which the target holds.
 - **Reactive items** (observation, operation, recall, comparison, immediate multi_event): `answer_window` is always `[query_time, query_time + 3]` (cut only by the last decision second); pass `aw=[qt, qt + 3]`. Nothing in those seconds may give the answer: if a subtitle, a label or the operator's action shows it there, ask earlier or drop the item.
   - Operation items: the operator's action (`label_windows`) must start after the end of the answer window, so ask at least 4 s before the movement becomes visible (check the start at 2 fps).
-- **Proactive items**: proactive and waiting multi_event answer within 10 s from `t_ready`, notification within 3 s from `t_appear`.
+- **Proactive items**: proactive and waiting multi_event answer within 10 s from `t_ready`, notifications use the fixed inclusive window `[t_appear, min(t_appear + 3, last decision second)]`, including for transient events. Separate questions may share the same query time, response window and visual evidence.
 - **Context for the reviewer.** The reviewer does not get your notes. If an answer can only be checked with seconds outside the evidence windows ("since the probe was lifted", "when it first appeared", "never so far"), list them in `context_windows.json` in the batch dir: `{"<VID>/Q07": [[71, 77]]}`. The review also gets a sparse overview of the video before the query.
 - Run `python $B/tools/pipeline/check_window.py <batch dir>` until `errors` is `[]`, and confirm each listed item in your final reply.
 - **MCQ companions are written only if the dispatch message asks for them.**
@@ -42,8 +42,7 @@ Use `_lp1rKuqzsk` as the model (for the MCQ letter seeding, see `$B/tools/mcq_ne
 ## Hard requirements
 0. **Keep token use low.** Crop frames to the ultrasound region and downscale (about 640-800 px wide per frame); put several seconds in one sheet; look only at the seconds that decide an item; do not re-read sheets you have already seen. No API calls.
 1. **Source resolution.** Check every claim, onset and WAIT reason on the native-resolution source frames, using `srcsheet.py` and the manifest `frame_index`.
-   - 480p frames are for overview only.
-   - For a fast overview, contact sheets of the 480p frames are fine (make them with PIL).
+   - Since 2026-12-15 the overview is native resolution too (see "2 fps and fixed windows"); do not judge anything on the 480p frames.
 2. **Narration as an aid (rules §1, principle 8).** Read the transcript alongside the frames before writing items.
    - Use it to find where things happen, to learn what the operator is doing and why, and to confirm which structure is on screen.
    - It is never evidence. Every key fact must be visible on the frames. Do not ask anything only the narration states (the evaluated models get no audio).

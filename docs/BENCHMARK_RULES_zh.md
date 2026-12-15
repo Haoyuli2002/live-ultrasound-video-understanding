@@ -142,7 +142,8 @@
 | proactive、multi_event（wait） | 在 `[t_ready, t_ready + 10 s]` 内回答，且内容正确 | 早于 `t_ready`：抢答，直接判错；晚于窗口：超时 |
 | 其他类型（Reactive） | 在 `[query_time, query_time + 3 s]` 内回答，且内容正确 | 一直 WAIT 或内容错误 |
 
-- **Reactive 题的判对窗固定（2026-12-14）。** 所有 Reactive 题都在 `[query_time, query_time + 3 s]` 内判对，不再允许单独缩短；只有视频结束会截短窗口（5 道）。原来手工缩短过的 335 个窗口保存在 `answer_window_authored.json`；`tools/qa_author.py` 生成 `qa.jsonl` 时统一写成 3 秒。主动问答（10 秒）和主动交互（3 秒）的长度是默认值，个别题目仍可在 `answer_window` 里单独调整，并在 `note` 里写原因。
+- **Reactive 题的判对窗固定（2026-12-14）。** 所有 Reactive 题都在 `[query_time, query_time + 3 s]` 内判对，不再允许单独缩短；只有视频结束会截短窗口（5 道）。原来手工缩短过的 335 个窗口保存在 `answer_window_authored.json`；`tools/qa_author.py` 生成 `qa.jsonl` 时统一写成 3 秒。主动问答默认 10 秒，个别调整在 `note` 里说明。
+- **通知题固定给 3 秒响应缓冲。** 首个可见的整数决策秒为 `t_appear`，有效作答窗为闭区间 `[t_appear, min(t_appear + 3, 视频末秒)]`。即使目标随后消失，报告刚发生的事件仍然有效。不同 QA 可以同时提问，也可以共用画面、证据时段和作答窗。
 - **回放截止（2026-12-14 起为 10 秒，此前 30 秒）。** 每道题的回放在 `answer_window` 结束后 10 秒停止（视频更早结束则到视频末尾），该时刻记在 `qa_clips.jsonl` 的 `replay_cutoff`。到这时仍未作答，记为未回答，判错。判对窗结束后、截止前的作答记为迟答，同样判错；两者分开统计。
 - **起点允许 1 秒误差。** 首次出现（或首次可答）可能落在相邻两个决策秒中任何一个时，从宽处理、两秒都算对：`t_appear` / `t_ready` 取较早的一秒，`answer_window` 末尾延长 1 秒，并在 `note` 里写明这两秒。超过 1 秒的不确定不适用本条，用 `review_flag` 标出。
 - 每道题都标 `evidence_windows`：答案依据的时间段，方便 Claude 评审对照原帧核对。

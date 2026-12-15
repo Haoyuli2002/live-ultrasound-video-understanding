@@ -17,6 +17,10 @@ visual description, justification, or comparison with the reference. Accept
 equivalent phrasing. Do not require the model to volunteer an explanation the
 question did not ask for, or to describe subsequent confirmation supplied only
 as reference context. Do not give credit for claims absent from the model answer.
+For a notification request, a brief alert that clearly signals the requested
+event has occurred earns 3. Accept an unambiguous reference to the event in
+the question. Require only requested details. If the trigger is needle-tip
+entry into a lumen, seeing the tip alone does not establish entry.
 3 = correct: the requested conclusion and all essential requested observations
 or reasons are correct; minor unrequested detail may be omitted.
 2 = partially correct: at least one substantive requested part is correct, but

@@ -23,5 +23,10 @@ out = ["# GPT-6.2 frame review prompt (snapshot)", "",
        "Round 2 (`--round2`) adds `Round 1 points: [...]` and `Author response: [...]` before the frames.", "",
        "## System prompt", "", "```", qc.RUBRIC_PF, "```", "",
        "## Added to the system prompt in round 2", "", "```", qc.ROUND2.strip(), "```", "",
-       "## Output schema", "", "```json", json.dumps(qc.SCHEMA_PF, indent=1, ensure_ascii=False), "```", ""]
+       "## Output schema", "", "```json", json.dumps(qc.SCHEMA_PF, indent=1, ensure_ascii=False), "```", "",
+       "# Lean pass/fail protocol for Codex packages (from 2026-12-15, `--pass-fail --lean --fps 2 --export`)", "",
+       "Checks only the five fail rules and outputs five fields. Frames: the same as the pass/fail protocol above (full 2 fps).", "",
+       "## System prompt", "", "```", qc.RUBRIC_LEAN, "```", "",
+       "Round 2 appends the same \"Second round\" text as above.", "",
+       "## Output schema", "", "```json", json.dumps(qc.SCHEMA_LEAN, indent=1, ensure_ascii=False), "```", ""]
 open("docs/qa_pipeline/gpt_review_prompt.md", "w").write("\n".join(out))
