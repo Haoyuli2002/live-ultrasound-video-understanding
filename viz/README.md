@@ -141,6 +141,8 @@ The dictionary is independent of catalog generation and must be shipped with
 
 ## New QA section (2026-11-19)
 
+> 2026-12-15: `scripts/build_new_qa_demo.py`, `scripts/package_new_qa_demo.py` and the `results/stage3_*` folders they read were deleted as outdated (recoverable from git history). This section and "macOS offline new-QA package" are historical; the current benchmark viewer is `cluster_data/benchmark_site/`.
+
 The **New QA / 新版本 QA** section near the top of the existing page independently
 loads `viz/new-qa.json`: three training videos, 72 English QA tasks with Chinese
 reading translations, and 94 recorded WAIT/ANSWER decisions. It supports video
@@ -249,6 +251,8 @@ fonts; no external network assets are required.
 
 
 ## QA V4 Explorer — ten holdout examples (2026-11-22)
+
+> 2026-12-15: its source `results/stage3_visual_v4_holdout16_20261121` was deleted as outdated, so `scripts/build_qa_examples.py` can no longer rebuild it.
 
 Open `/viz/qa-examples/` or the new **QA V4 Explorer** link on the existing home page.
 Ten videos contain 286 original English QA: 73 current observations, 73 history

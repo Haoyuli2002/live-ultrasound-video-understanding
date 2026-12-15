@@ -75,9 +75,6 @@ logs/
 # Generated ten-video QA explorer catalog
 /viz/qa-examples/data.json
 
-# The ten selected demo videos are distributed through Git LFS.
-!/demo/ultrasound-qa/media/*.mp4
-
 # Archived three-stage pipeline: generated outputs stay local
 /archive/legacy_pipeline/QA/results*/
 /archive/legacy_pipeline/UltrasoundCrawler_KeyCode_20260323_v2/output/
