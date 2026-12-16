@@ -36,8 +36,9 @@ from transformers.modeling_outputs import (
     SequenceClassifierOutput,
     TokenClassifierOutput,
 )
-from transformers.modeling_utils import (
-    PreTrainedModel,
+from transformers.modeling_utils import PreTrainedModel
+from lavis.models.blip2_models.hf_compat import (
+    HeadMaskMixin,
     apply_chunking_to_forward,
     find_pruneable_heads_and_indices,
     prune_linear_layer,
@@ -88,9 +89,13 @@ class BertEmbeddings(nn.Module):
             seq_length = 0
 
         if position_ids is None:
-            position_ids = self.position_ids[
-                :, past_key_values_length : seq_length + past_key_values_length
-            ].clone()
+            # Same values as the registered ``position_ids`` buffer, built here:
+            # transformers 5 materialises buffers missing from the checkpoint
+            # without running ``arange``, so the buffer can hold garbage.
+            dev = input_ids.device if input_ids is not None else self.position_embeddings.weight.device
+            position_ids = torch.arange(
+                past_key_values_length, seq_length + past_key_values_length, device=dev
+            ).unsqueeze(0)
 
         if input_ids is not None:
             embeddings = self.word_embeddings(input_ids)
@@ -676,7 +681,7 @@ class BertOnlyMLMHead(nn.Module):
         return prediction_scores
 
 
-class BertPreTrainedModel(PreTrainedModel):
+class BertPreTrainedModel(HeadMaskMixin, PreTrainedModel):
     """
     An abstract class to handle weights initialization and a simple interface for downloading and loading pretrained
     models.
@@ -719,7 +724,7 @@ class BertModel(BertPreTrainedModel):
 
         self.pooler = BertPooler(config) if add_pooling_layer else None
 
-        self.init_weights()
+        self.post_init()  # transformers 5: post_init also sets tied-weight bookkeeping (hf_compat)
 
     def get_input_embeddings(self):
         return self.embeddings.word_embeddings
@@ -1001,7 +1006,7 @@ class BertLMHeadModel(BertPreTrainedModel):
         self.bert = BertModel(config, add_pooling_layer=False)
         self.cls = BertOnlyMLMHead(config)
 
-        self.init_weights()
+        self.post_init()  # transformers 5: post_init also sets tied-weight bookkeeping (hf_compat)
 
     def get_output_embeddings(self):
         return self.cls.predictions.decoder
@@ -1164,7 +1169,7 @@ class BertForMaskedLM(BertPreTrainedModel):
         self.bert = BertModel(config, add_pooling_layer=False)
         self.cls = BertOnlyMLMHead(config)
 
-        self.init_weights()
+        self.post_init()  # transformers 5: post_init also sets tied-weight bookkeeping (hf_compat)
 
     def get_output_embeddings(self):
         return self.cls.predictions.decoder

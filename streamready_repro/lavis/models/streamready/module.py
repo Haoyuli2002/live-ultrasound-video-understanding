@@ -290,6 +290,20 @@ class StreamReadyModule(nn.Module):
         return out.last_hidden_state[:, : queries.shape[1], :]
 
     # ------------------------------------------------------------------- core
+    def _short_term_live(self, frame_feats: torch.Tensor, step: int) -> torch.Tensor:
+        """M_V1 as ``[B, L*N, C]``, read from the live (projected) features.
+
+        Same values and order as ``self.memory.short_term()`` -- the last
+        ``frame_capacity`` frames up to ``step``, oldest first -- but keeps the
+        autograd path to ``vision_proj``. ``VisualMemoryTree.update`` runs under
+        ``no_grad`` and detaches the frame, so reading the FIFO from the memory
+        left ``vision_proj`` with no gradient at all: its only output went into
+        that buffer. The EMA levels M_V2/M_V3 stay detached as intended.
+        All rows of a batch share the same length here, so no padding is needed.
+        """
+        start = max(0, step + 1 - self.memory.frame_capacity)
+        return frame_feats[:, start:step + 1].flatten(1, 2)
+
     def forward(
         self,
         frame_feats: torch.Tensor,
@@ -379,7 +393,7 @@ class StreamReadyModule(nn.Module):
         for step in range(t):
             self.memory.update(frame_feats[:, step])
 
-            short_mem = self.memory.short_term()
+            short_mem = self._short_term_live(frame_feats, step)
             if short_mem is None:
                 continue
 
@@ -541,7 +555,7 @@ class StreamReadyModule(nn.Module):
             if turn >= n_turns:
                 break
 
-            short_mem = self.memory.short_term()
+            short_mem = self._short_term_live(frame_feats, step)
             if short_mem is None:
                 continue
 
@@ -580,7 +594,7 @@ class StreamReadyModule(nn.Module):
         # Any turn never serviced (its ask time fell past the end of the sampled
         # stream) answers from whatever the stream ended with.
         if any(c is None for c in captured):
-            short_mem = self.memory.short_term()
+            short_mem = self._short_term_live(frame_feats, step)
             for i, c in enumerate(captured):
                 if c is not None:
                     continue

@@ -14,6 +14,7 @@
 | `programs.md` | 作业与提交日志，必须留在根目录 |
 | `research.MD` | 流式超声 QA 实验记录 |
 | `demo/`、`viz/` | 审阅页面和可视化 |
+| `streamready_repro/` | StreamReady 上游干净代码（`a5af28b`），用于在流式超声数据集上复现；相对上游的改动记在 `streamready_repro/REPRO_NOTES.md` |
 | `endtoend/`、`StreamReady/` | 较早的代码，Event Retrieval 仍在导入，不要移动。`StreamReady/` 是带上游许可证的源码快照，来源见 `docs/UPSTREAM_SOURCES.md` |
 | `archive/legacy_pipeline/` | 归档的三阶段流程：`stage1/`、`stage2/`、`stage3/`、`pretrain/`、`QA/`、`src/`、`scripts/`（含 `slurm/`）、`notebooks/`、爬虫。目录内保持原来的相对结构 |
 | `general_video/` | 通用视频主线。当前代码在 `main` 的工作区里，还没有提交（2026-12-14）；`general-video` 分支上是较早的版本。说明见 `general_video/README.md`，v3.1 各轮的设计和运行说明在 `general_video/docs/` |

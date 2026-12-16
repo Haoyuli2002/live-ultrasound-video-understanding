@@ -1,0 +1,4 @@
+output/
+data/*/
+!data/extract_frames.py
+*.pth

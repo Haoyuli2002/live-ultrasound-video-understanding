@@ -22,7 +22,7 @@ from typing import Dict, Optional, Union
 
 import torch
 import torch.nn as nn
-from transformers.modeling_utils import apply_chunking_to_forward
+from lavis.models.blip2_models.hf_compat import apply_chunking_to_forward
 
 from lavis.models.blip2_models.Qformer import BertLayer
 
